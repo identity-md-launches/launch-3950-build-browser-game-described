@@ -3,7 +3,7 @@
 // bell and its answer, and the fireworks.
 import type { Kit } from '../platform/kit/types';
 
-export interface SoundState { speed: number; night: number; quiet: boolean }
+export interface SoundState { speed: number; night: number; quiet: boolean; rain: number }
 
 export interface Sound {
   update(dt: number, state: SoundState): void;
@@ -15,6 +15,19 @@ export interface Sound {
   arrive(): void;
   castOff(): void;
   carried(): void;
+  /** A wish is set down: paper, water, and two notes that rise. */
+  wish(): void;
+  /** The lanternfish leap. */
+  dance(): void;
+  splash(): void;
+  /** A soft wooden knock. */
+  bump(force: number): void;
+  /** The ferry's own lantern flares. */
+  flare(): void;
+  /** A night boat's small bell. */
+  ting(): void;
+  /** One of the evening's aims is met. */
+  aim(): void;
   rise(): void;
   burst(size: number): void;
   finish(): void;
@@ -66,6 +79,8 @@ export function makeSound(kit: Kit): Sound {
   const lapping = bed('bandpass', 900, 0.9);
   const wash = bed('bandpass', 1500, 0.4);
   const breeze = bed('bandpass', 330, 0.6);
+  const rainfall = bed('highpass', 2600, 0.3);
+  const patter = bed('bandpass', 1250, 0.7);
 
   // The engine: a soft, slow thump, felt more than heard.
   const engine = ctx.createOscillator();
@@ -167,6 +182,8 @@ export function makeSound(kit: Kit): Sound {
       glide(lapping.filter.frequency, 700 + swellNow * 600);
       glide(wash.gain.gain, Math.min(1, s.speed / 10) * 0.055);
       glide(breeze.gain.gain, 0.035 + 0.02 * Math.sin(clock * 0.17));
+      glide(rainfall.gain.gain, s.rain * 0.026, 0.8);
+      glide(patter.gain.gain, s.rain * (0.03 + swellNow * 0.02), 0.8);
       glide(engineGain.gain, 0.05 + Math.min(1, s.speed / 9) * 0.13, 0.3);
       glide(engine.frequency, 42 + s.speed * 1.5, 0.3);
       glide(beat.frequency, 3.2 + s.speed * 0.55, 0.3);
@@ -253,6 +270,38 @@ export function makeSound(kit: Kit): Sound {
     carried() {
       const now = ctx.currentTime;
       [0, 5, 9, 14].forEach((n, i) => pluck(n + 5, now + i * 0.11, 0.075));
+    },
+    wish() {
+      const now = ctx.currentTime;
+      puff(3400, 1800, now, 0.03, 0.09, 'bandpass', 0.3);
+      puff(700, 260, now + 0.3, 0.08, 0.22, 'lowpass', 0.5);
+      pluck(12, now + 0.34, 0.075);
+      pluck(19, now + 0.54, 0.06);
+    },
+    dance() {
+      const now = ctx.currentTime;
+      [12, 14, 17, 19, 21, 24].forEach((n, i) => tone(note(n + 12), now + i * 0.13, 0.05, 1.3, 'sine', 1));
+      for (let i = 0; i < 6; i += 1) puff(1400, 420, now + 0.3 + i * 0.32 + Math.random() * 0.15, 0.03, 0.12, 'bandpass', 0.6);
+    },
+    splash() { puff(1500, 500, ctx.currentTime, 0.018, 0.12, 'bandpass', 0.6); },
+    bump(force) {
+      const now = ctx.currentTime;
+      const level = Math.min(0.3, 0.07 + force * 0.04);
+      puff(240, 80, now, level, 0.2, 'lowpass', 0.4);
+      tone(92, now, level * 0.6, 0.16, 'sine', 0.3);
+    },
+    flare() {
+      const now = ctx.currentTime;
+      puff(420, 1500, now, 0.05, 0.45, 'bandpass', 0.6, 0.1);
+      pluck(9, now + 0.05, 0.05);
+    },
+    ting() {
+      const now = ctx.currentTime + 0.55;
+      for (const [f, level, length] of [[1244, 0.07, 1.9], [2520, 0.03, 1.1], [3410, 0.015, 0.7]]) tone(f, now, level, length, 'sine', 0.9, 0.003);
+    },
+    aim() {
+      const now = ctx.currentTime + 0.15;
+      [5, 9, 12, 17].forEach((n, i) => tone(note(n + 12), now + i * 0.1, 0.06, 1.8, 'triangle', 1));
     },
     rise() {
       puff(700, 2300, ctx.currentTime, 0.022, 1.5, 'bandpass', 0.9, 0.5);

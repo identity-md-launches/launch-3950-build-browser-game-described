@@ -5,6 +5,7 @@ import { Joiner } from './joiner';
 import { clamp, ease, lerp, smooth, turnTo } from './maths';
 import { JETTIES, type Jetty, QUAY, TIDE_EDGE, pushClear, swell } from './places';
 import type { Surfaces } from './surfaces';
+import { paperBoat } from './wishes';
 
 /** Where passengers sit, measured from the middle of the ferry. */
 export const SEATS: Array<{ x: number; z: number }> = [{ x: 0.82, z: 1.05 }, { x: -0.82, z: 1.05 }, { x: 0.82, z: -0.75 }, { x: -0.82, z: -0.75 }];
@@ -30,6 +31,12 @@ export interface Ferry {
   readonly lantern: THREE.Vector3;
   /** Turns a spot on the deck into a place in the world. */
   toWorld(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3;
+  /** Whether a round thing afloat touches the hull, and if so the push, in units, that takes it clear. */
+  clearOf(x: number, z: number, radius: number, out: { x: number; z: number }): boolean;
+  /** The nudge taken this step, against the shore, a jetty or a moored boat. `force` is 0 when there was none. */
+  readonly bump: { readonly force: number; readonly x: number; readonly z: number };
+  /** How many folded wishes lie on the benches. */
+  setWishes(count: number): void;
   /** `boarding` is true while people are stepping aboard or about to: the ferry then takes a longer push to cast off. */
   update(dt: number, moveX: number, moveY: number, time: number, boarding?: boolean): void;
   /** Swings the bell. */
@@ -178,6 +185,24 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
   crate.position.set(CRATE_SPOT.x, DECK, CRATE_SPOT.z);
   group.add(crate);
 
+  // Folded wishes, waiting on the benches to be set down on the water.
+  const folded = surfaces.paper.clone();
+  folded.color.set(0xfff4e2);
+  folded.emissive.set(0xffa860);
+  folded.emissiveIntensity = 0.35;
+  folded.side = THREE.DoubleSide;
+  const boatShape = paperBoat();
+  const stack = [[0.98, 0.15], [-0.98, 0.15], [0.98, -1.4], [-0.98, -1.4], [0.98, 1.75], [-0.98, 1.75]].map(([bx, bz], i) => {
+    const m = new THREE.Mesh(boatShape, folded);
+    m.position.set(bx, DECK + 0.56, bz);
+    m.rotation.y = i * 0.7;
+    m.scale.setScalar(0.42);
+    m.castShadow = true;
+    m.visible = false;
+    group.add(m);
+    return m;
+  });
+
   // The pilot, in a straw hat.
   const pilot = new Joiner(1);
   pilot.post(0.2, 0.3, 0.95, 0x2f4660, { y: 0.55 }, 12).ball(0.22, 0x2f4660, { y: 1.02, sy: 0.8 }).post(0.3, 0.3, 0.1, 0xe8dcc0, { y: 0.72, sx: 0.85, sz: 0.85 }, 12);
@@ -227,6 +252,7 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
   /** The jetty just left: it will not take the ferry back until there is water between them. */
   let leaving: Jetty | null = null;
   const push = { x: 0, z: 0 };
+  const bump = { force: 0, x: 0, z: 0 };
   const lantern = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
 
@@ -307,6 +333,20 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
       paper.emissiveIntensity = glow * 2.1;
       light.intensity = glow * 34;
     },
+    bump,
+    clearOf(px, pz, radius, out) {
+      const fx = Math.sin(heading);
+      const fz = Math.cos(heading);
+      const along = clamp((px - x) * fx + (pz - z) * fz, -3.1, 3.1);
+      const dx = px - (x + fx * along);
+      const dz = pz - (z + fz * along);
+      const d = Math.hypot(dx, dz) || 0.01;
+      const gap = 1.55 + radius - d;
+      out.x = gap > 0 ? (dx / d) * gap : 0;
+      out.z = gap > 0 ? (dz / d) * gap : 0;
+      return gap > 0;
+    },
+    setWishes(count) { stack.forEach((m, i) => { m.visible = i < count; }); },
     setCrate(aboard) { crate.visible = aboard; },
     reset() {
       x = QUAY.berthX;
@@ -320,6 +360,7 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
     },
     update(dt, moveX, moveY, time, boarding = false) {
       const pushed = Math.hypot(moveX, moveY) > 0.25;
+      bump.force = 0;
       near = null;
       for (const j of JETTIES) if (Math.hypot(x - j.berthX, z - j.berthZ) < 11) near = j;
 
@@ -381,6 +422,9 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
           const nx = push.x / depth;
           const nz = push.z / depth;
           const into = vx * nx + vz * nz;
+          if (-into > bump.force) { bump.force = -into; bump.x = x + gx * at - nx * 1.6; bump.z = z + gz * at - nz * 1.6; }
+          // A knock rolls the ferry away from what it met.
+          if (into < -0.8) lean += clamp(into * 0.02, -0.07, 0) * Math.sign(nx * gz - nz * gx || 1);
           if (into < 0) { vx -= nx * into * 1.1; vz -= nz * into * 1.1; }
           turned += (gz * nx - gx * nz) * at * 0.012;
         }

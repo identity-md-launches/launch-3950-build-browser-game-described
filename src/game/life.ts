@@ -43,10 +43,15 @@ export function makeLife(scene: THREE.Scene, surfaces: Surfaces): Life {
   let alarm = 0;
 
   // ---- rings on the water -----------------------------------------------------
-  const ringShape = new THREE.RingGeometry(0.93, 1, 56);
+  const ringShape = new THREE.RingGeometry(0.88, 1, 56, 2);
+  // Clear at both edges, so a wide ring is a swell of light and not a drawn line.
+  const ringAt = ringShape.getAttribute('position');
+  const ringFade = new Float32Array(ringAt.count * 4).fill(1);
+  for (let i = 0; i < ringAt.count; i += 1) ringFade[i * 4 + 3] = Math.abs(Math.hypot(ringAt.getX(i), ringAt.getY(i)) - 0.94) < 0.03 ? 1 : 0;
+  ringShape.setAttribute('color', new THREE.BufferAttribute(ringFade, 4));
   ringShape.rotateX(-Math.PI / 2);
-  const rings = Array.from({ length: 14 }, () => {
-    const look = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
+  const rings = Array.from({ length: 28 }, () => {
+    const look = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0, depthWrite: false });
     const mesh = new THREE.Mesh(ringShape, look);
     mesh.visible = false;
     mesh.renderOrder = 2;

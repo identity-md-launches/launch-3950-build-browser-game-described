@@ -3,6 +3,8 @@
 // can do now. All of it is placed from the room the kit reports.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import type { Aim } from './aims';
+import type { Hint } from './lessons';
 import { context } from './surfaces';
 
 export interface Mark {
@@ -16,7 +18,7 @@ export interface Mark {
 }
 
 export interface Overlay {
-  draw(dt: number, camera: THREE.PerspectiveCamera, marks: Mark[], prompt: string, device: 'keyboard' | 'touch' | 'gamepad'): void;
+  draw(dt: number, camera: THREE.PerspectiveCamera, marks: Mark[], hint: Hint | null, aims: readonly Aim[], device: 'keyboard' | 'touch' | 'gamepad'): void;
   clear(): void;
 }
 
@@ -24,6 +26,12 @@ const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 const PAPER = '#fff3dc';
 const INK = 'rgba(20, 18, 30, 0.82)';
 const LAMP = '#ffb45c';
+type Device = 'keyboard' | 'touch' | 'gamepad';
+/** What is written on the key cap. A touch screen has the button itself, so there it needs none. */
+const KEYS: Record<Hint['key'], { keyboard: string; gamepad: string }> = {
+  move: { keyboard: 'W', gamepad: 'L' }, primary: { keyboard: 'F', gamepad: 'RT' }, secondary: { keyboard: 'G', gamepad: 'LT' }, use: { keyboard: 'E', gamepad: 'X' }, none: { keyboard: '', gamepad: '' },
+};
+const keyFor = (hint: Hint, device: Device): string => (device === 'keyboard' ? KEYS[hint.key].keyboard : device === 'gamepad' ? KEYS[hint.key].gamepad : '');
 
 interface Box { l: number; t: number; r: number; b: number }
 const meets = (a: Box, b: Box): boolean => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
@@ -34,7 +42,8 @@ export function makeOverlay(kit: Kit): Overlay {
   const at = new THREE.Vector3();
   const shown = new Map<string, number>();
   let promptShown = 0;
-  let promptText = '';
+  let last: Hint = { text: '', key: 'none' };
+  let aimsShown = 0;
 
   const pill = (box: Box, strong: boolean): void => {
     c.beginPath();
@@ -44,9 +53,68 @@ export function makeOverlay(kit: Kit): Overlay {
     if (strong) { c.strokeStyle = LAMP; c.lineWidth = 1.5; c.stroke(); }
   };
 
+  /** The aims of the evening, under the objective. A short view gets them in one line. Returns the room taken. */
+  const drawAims = (room: Box, phone: boolean, aims: readonly Aim[]): Box => {
+    const text = phone ? 12 : 13;
+    const line = phone ? 18 : 21;
+    const met = aims.filter((a) => a.met >= 0).length;
+    const flash = aims.reduce((k, a) => Math.max(k, a.met >= 0 ? 1 - a.met / 2.6 : 0), 0);
+    const count = (a: Aim): string => (a.met >= 0 || a.need === 1 ? '' : `${a.have}/${a.need}${a.unit}`);
+    const long = room.b - room.t > aims.length * line + 108;
+    // With little height, the list folds to the first aim still open.
+    const rows = long ? aims : aims.filter((a) => a.met < 0 || a.met < 3).slice(0, 1);
+    const title = `Aims ${met} of ${aims.length}`;
+    c.textAlign = 'left';
+    c.font = `600 ${text}px ${FONT}`;
+    const titleWide = c.measureText(title).width;
+    c.font = `500 ${text}px ${FONT}`;
+    const widest = Math.max(...aims.map((a) => c.measureText(a.text).width));
+    const counts = Math.max(...aims.map((a) => c.measureText(a.need === 1 ? '' : `${a.need}/${a.need}${a.unit}`).width));
+    const wide = long ? widest + counts + 56 : titleWide + (rows[0] ? c.measureText(rows[0].text).width + counts + 66 : 24);
+    const box: Box = { l: room.l, t: room.t, r: Math.min(room.r, room.l + wide), b: room.t + (long ? line * (rows.length + 1) + 12 : line + 10) };
+    c.globalAlpha = aimsShown;
+    pill(box, flash > 0);
+    c.fillStyle = PAPER;
+    c.font = `600 ${text}px ${FONT}`;
+    const first = box.t + (long ? 6 : 5) + line / 2 + 0.5;
+    c.fillText(title, box.l + 12, first);
+    rows.forEach((a, i) => {
+      const y = long ? first + line * (i + 1) : first;
+      const left = long ? box.l + 12 : box.l + 24 + titleWide;
+      const glow = a.met >= 0 ? Math.max(0, 1 - a.met / 2.6) : 0;
+      if (glow > 0) { c.fillStyle = `rgba(255, 180, 92, ${(glow * 0.34).toFixed(3)})`; c.beginPath(); c.roundRect(left - 6, y - line / 2, box.r - left, line, 6); c.fill(); }
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(left + 6, y - 0.5, 5.2 + glow * 1.6, 0, Math.PI * 2);
+      if (a.met >= 0) {
+        c.fillStyle = LAMP;
+        c.fill();
+        c.beginPath();
+        c.moveTo(left + 3.4, y - 0.4);
+        c.lineTo(left + 5.4, y + 1.7);
+        c.lineTo(left + 8.8, y - 2.6);
+        c.strokeStyle = '#1c1420';
+        c.stroke();
+      } else {
+        c.strokeStyle = 'rgba(255, 243, 220, 0.7)';
+        c.stroke();
+        // Part of the way there, the ring fills round.
+        if (a.have > 0) { c.beginPath(); c.arc(left + 6, y - 0.5, 5.2, -Math.PI / 2, -Math.PI / 2 + (a.have / a.need) * Math.PI * 2); c.strokeStyle = LAMP; c.lineWidth = 2.4; c.stroke(); }
+      }
+      c.font = `500 ${text}px ${FONT}`;
+      c.fillStyle = a.met >= 0 ? LAMP : PAPER;
+      c.fillText(a.text, left + 18, y, box.r - left - 24);
+      c.textAlign = 'right';
+      c.fillText(count(a), box.r - 11, y);
+      c.textAlign = 'left';
+    });
+    c.globalAlpha = 1;
+    return box;
+  };
+
   return {
-    clear() { c.clearRect(0, 0, canvas.width, canvas.height); shown.clear(); promptShown = 0; },
-    draw(dt, camera, marks, prompt, device) {
+    clear() { c.clearRect(0, 0, canvas.width, canvas.height); shown.clear(); promptShown = 0; aimsShown = 0; },
+    draw(dt, camera, marks, hint, aims, device) {
       const layout = kit.hud.layout();
       const phone = layout.shape !== 'wide';
       const margin = phone ? 10 : 18;
@@ -57,30 +125,33 @@ export function makeOverlay(kit: Kit): Overlay {
       c.textAlign = 'center';
       const size = phone ? 14 : 15;
       const placed: Box[] = [];
+      aimsShown += (1 - aimsShown) * Math.min(1, dt * 4);
+      placed.push(drawAims(room, phone, aims));
+      c.textAlign = 'center';
 
       // The prompt comes first: it sits low in the middle, and the names keep off it.
-      if (prompt) promptText = prompt;
-      promptShown += ((prompt ? 1 : 0) - promptShown) * Math.min(1, dt * 9);
+      if (hint) last = hint;
+      promptShown += ((hint ? 1 : 0) - promptShown) * Math.min(1, dt * 9);
       if (promptShown > 0.03) {
-        const key = device === 'keyboard' ? 'E' : device === 'gamepad' ? 'X' : '';
+        const key = keyFor(last, device);
         c.font = `600 ${size}px ${FONT}`;
         const keyWide = key ? 30 : 0;
-        const wide = Math.min(room.r - room.l, c.measureText(promptText).width + 28 + keyWide);
+        const wide = Math.min(room.r - room.l, c.measureText(last.text).width + 28 + keyWide);
         const mid = (room.l + room.r) / 2;
         const box: Box = { l: mid - wide / 2, r: mid + wide / 2, t: room.b - 36, b: room.b };
         c.globalAlpha = promptShown;
         pill(box, true);
         if (key) {
           c.beginPath();
-          c.roundRect(box.l + 9, box.t + 7, 22, 22, 6);
+          c.roundRect(box.l + 8, box.t + 7, key.length > 1 ? 26 : 22, 22, 6);
           c.fillStyle = LAMP;
           c.fill();
           c.fillStyle = '#1c1420';
-          c.fillText(key, box.l + 20, box.t + 18.5);
+          c.fillText(key, box.l + (key.length > 1 ? 21 : 19), box.t + 18.5);
         }
         c.fillStyle = PAPER;
-        c.fillText(promptText, box.l + keyWide + (wide - keyWide) / 2, box.t + 18.5, wide - keyWide - 16);
-        if (prompt) placed.push(box);
+        c.fillText(last.text, box.l + keyWide + (wide - keyWide) / 2, box.t + 18.5, wide - keyWide - 16);
+        if (hint) placed.push(box);
       }
 
       const ordered = [...marks].sort((a, b) => Number(b.now) - Number(a.now) || camera.position.distanceToSquared(at.set(a.x, a.y, a.z)) - camera.position.distanceToSquared(at.set(b.x, b.y, b.z)));

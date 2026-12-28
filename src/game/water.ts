@@ -28,9 +28,19 @@ void main() {
 const fragmentShader = /* glsl */ `
 uniform float uTime; uniform float uReflect; uniform float uNight;
 uniform vec3 uDeep; uniform vec3 uHorizon; uniform vec3 uZenith; uniform vec3 uFog; uniform vec3 uLight; uniform vec3 uLightDir;
-uniform float uFogDensity;
+uniform float uFogDensity; uniform float uRain;
 uniform sampler2D uRipples; uniform sampler2D uShore; uniform sampler2D uPicture;
 varying vec3 vWorld; varying vec4 vScreen; varying vec2 vSlope;
+/** One ring in each cell, opening where a drop has just fallen. */
+float drops(vec2 p, float t) {
+  vec2 c = floor(p);
+  float h = fract(sin(dot(c, vec2(12.98, 78.23))) * 43758.5);
+  float age = fract(t + h);
+  float turn = fract(h * 7.7 + floor(t + h) * 0.37);
+  vec2 o = vec2(fract(h * 17.3 + turn), fract(h * 91.7 + turn * 3.1)) * 0.4 + 0.3;
+  float d = length(fract(p) - o);
+  return smoothstep(0.055, 0.0, abs(d - age * 0.29)) * (1.0 - age) * step(0.5, turn);
+}
 void main() {
   vec3 toEye = cameraPosition - vWorld;
   float far = length(toEye);
@@ -54,6 +64,8 @@ void main() {
     vec3 s1 = texture2D(uPicture, clamp(uv + bend * vec2(-0.3, 2.1), 0.002, 0.998)).rgb;
     vec3 s2 = texture2D(uPicture, clamp(uv + bend * vec2(0.8, -1.5), 0.002, 0.998)).rgb;
     mirror = s0 * 0.5 + s1 * 0.27 + s2 * 0.23;
+    // A point with no colour in the picture must not reach the glow pass.
+    if (!(mirror.r >= 0.0 && mirror.g >= 0.0 && mirror.b >= 0.0 && mirror.r + mirror.g + mirror.b < 900.0)) mirror = uHorizon;
   }
 
   // The bed shows through where it is shallow, and the edge of the land breaks white.
@@ -71,6 +83,11 @@ void main() {
   float lap = smoothstep(0.76, 0.99, bed + (r2.z - 0.5) * 0.24 + sin(uTime * 0.7 + p.x * 0.12 + p.y * 0.1) * 0.025) * inside;
   colour = mix(colour, (uHorizon * 0.7 + 0.18) * daylight, lap * 0.55 * smoothstep(0.3, 0.62, r3.z));
 
+  if (uRain > 0.01) {
+    float rings = drops(p * 0.95, uTime * 1.25) + drops(p * 1.5 + 7.3, uTime * 1.55);
+    colour += (uHorizon * 0.5 + 0.12) * rings * uRain * 0.5 * (1.0 - smoothstep(14.0, 62.0, far));
+  }
+
   float haze = 1.0 - exp(-uFogDensity * uFogDensity * far * far);
   gl_FragColor = vec4(mix(colour, uFog, haze), 1.0);
   #include <tonemapping_fragment>
@@ -80,7 +97,7 @@ void main() {
 export interface Water {
   /** Seconds since the harbour was made. Everything afloat rides the swell by this clock. */
   readonly time: number;
-  update(dt: number): void;
+  update(dt: number, rain: number): void;
   /** Draws the reflection. Call before the scene itself is drawn. */
   reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
 }
@@ -105,7 +122,7 @@ export function makeWater(kit: Kit, scene: THREE.Scene, sky: Sky, surfaces: Surf
     uTime: { value: 0 }, uReflect: { value: 0 }, uNight: { value: 0 },
     uMirror: { value: new THREE.Matrix4() },
     uDeep: { value: sky.waterColour }, uHorizon: { value: sky.horizon }, uZenith: { value: sky.zenith }, uFog: { value: sky.fog.color },
-    uLight: { value: new THREE.Color() }, uLightDir: { value: sky.lightDirection }, uFogDensity: { value: sky.fog.density },
+    uLight: { value: new THREE.Color() }, uLightDir: { value: sky.lightDirection }, uFogDensity: { value: sky.fog.density }, uRain: { value: 0 },
     uRipples: { value: surfaces.ripples }, uShore: { value: shore }, uPicture: { value: picture.texture },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader });
@@ -132,8 +149,10 @@ export function makeWater(kit: Kit, scene: THREE.Scene, sky: Sky, surfaces: Surf
 
   return {
     get time() { return uniforms.uTime.value; },
-    update(dt) {
+    update(dt, rain) {
       uniforms.uTime.value += dt;
+      uniforms.uRain.value = rain;
+      uniforms.uFogDensity.value = sky.fog.density;
       uniforms.uNight.value = sky.night;
       uniforms.uLight.value.copy(sky.sun.color).multiplyScalar(sky.sun.intensity * 0.75);
     },

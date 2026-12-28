@@ -2,7 +2,8 @@
 // the big one at Market Quay that is always the last to be lit.
 import * as THREE from 'three';
 import { Joiner } from './joiner';
-import { ease, makeRng } from './maths';
+import type { Ferry } from './ferry';
+import { clamp, ease, makeRng } from './maths';
 import { DECK_Y, FLOATS, JETTIES, type Jetty, QUAY, swell } from './places';
 import type { Sparks } from './sparks';
 import type { Surfaces } from './surfaces';
@@ -21,18 +22,21 @@ export interface Lanterns {
   readonly last: Lantern;
   /** The nearest unlit floating lantern within reach, if any. */
   within(x: number, z: number, reach: number): Lantern | null;
+  /** The nearest dark lantern anywhere in the harbour, the last one left out. */
+  darkNear(x: number, z: number): Lantern | null;
   /** Lights one. With a place to come from, a flame flies over from there first. */
   light(l: Lantern, from?: THREE.Vector3): void;
   /** The next unlit lantern on a jetty's string. */
   nextOn(j: Jetty): Lantern | null;
   /** Lights or darkens them all at once, for the title screen and for a new day. */
   setAll(lit: boolean): void;
-  update(dt: number, time: number, night: number): void;
+  /** `touched` hears of a floating lantern the ferry has just nudged aside. */
+  update(dt: number, time: number, night: number, ferry: Ferry, touched: (l: Lantern) => void): void;
 }
 
 const PAPERS = [0xffb060, 0xff8a4a, 0xffc878, 0xff6e52, 0xffa86a];
 
-interface Hung { l: Lantern; mesh: THREE.Mesh; look: THREE.MeshStandardMaterial; glow: number; delay: number; phase: number; dir: number }
+interface Hung { l: Lantern; mesh: THREE.Mesh; look: THREE.MeshStandardMaterial; glow: number; delay: number; phase: number; dir: number; sx: number; sz: number; tilt: number; touching: boolean }
 
 export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Sparks): Lanterns {
   const rand = makeRng(9);
@@ -57,7 +61,7 @@ export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Spa
       frames.at(x, y, z).post(0.15 * size, 0.15 * size, 0.08 * size, dark, { y: 0.44 * size }).post(0.15 * size, 0.15 * size, 0.08 * size, dark, { y: -0.44 * size });
       frames.post(0.012, 0.03 * size, 0.3 * size, 0xb03a2c, { y: -0.62 * size }, 6);
     }
-    hung.push({ l: { kind, jetty, x, y, z, lit: false }, mesh, look, glow: 0, delay: 0, phase: rand() * 9, dir: rand() * 6 });
+    hung.push({ l: { kind, jetty, x, y, z, lit: false }, mesh, look, glow: 0, delay: 0, phase: rand() * 9, dir: rand() * 6, sx: 0, sz: 0, tilt: 0, touching: false });
   };
 
   for (const j of JETTIES) {
@@ -117,6 +121,7 @@ export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Spa
   const euler = new THREE.Euler();
   const one = new THREE.Vector3(1, 1, 1);
   const at = new THREE.Vector3();
+  const push = { x: 0, z: 0 };
   const lastHung = hung[hung.length - 1];
   const list = hung.map((h) => h.l);
 
@@ -135,13 +140,22 @@ export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Spa
       }
       return best;
     },
+    darkNear(x, z) {
+      let best: Lantern | null = null;
+      let nearest = Infinity;
+      for (const { l } of hung) {
+        const d = Math.hypot(l.x - x, l.z - z);
+        if (!l.lit && l.kind !== 'last' && d < nearest) { nearest = d; best = l; }
+      }
+      return best;
+    },
     light(l, from) {
       const h = hung.find((one2) => one2.l === l);
       if (!h || l.lit) return;
       l.lit = true;
       if (!from) return;
       // The flame crosses in a low arc and arrives as the paper begins to glow.
-      const t = 0.55;
+      const t = clamp(Math.hypot(l.x - from.x, l.z - from.z) / 34, 0.55, 2);
       h.delay = t;
       for (let i = 0; i < 16; i += 1) {
         const life = t + i * 0.012;
@@ -151,9 +165,9 @@ export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Spa
     },
     nextOn: (j) => list.find((l) => l.kind === 'string' && l.jetty === j && !l.lit) ?? null,
     setAll(lit) {
-      for (const h of hung) { h.l.lit = lit; h.glow = lit ? 1 : 0; h.delay = 0; }
+      for (const h of hung) { h.l.lit = lit; h.glow = lit ? 1 : 0; h.delay = 0; h.sx = 0; h.sz = 0; h.tilt = 0; h.touching = false; }
     },
-    update(dt, time, night) {
+    update(dt, time, night, ferry, touched) {
       hung.forEach((h) => {
         if (h.delay > 0) h.delay -= dt;
         else h.glow += ((h.l.lit ? 1 : 0) - h.glow) * ease(1.7, dt);
@@ -162,11 +176,25 @@ export function makeLanterns(scene: THREE.Scene, surfaces: Surfaces, sparks: Spa
         if (h.l.kind !== 'float') h.mesh.rotation.z = Math.sin(time * 0.9 + h.phase) * 0.04;
       });
       rafts.forEach((h, i) => {
-        const x = h.l.x + Math.sin(time * 0.13 + h.dir) * 0.9;
-        const z = h.l.z + Math.cos(time * 0.11 + h.dir) * 0.9;
+        // Nudged by the ferry, a raft slides aside, rocks, and comes back to its mooring.
+        const back = ease(0.35, dt);
+        h.sx -= h.sx * back;
+        h.sz -= h.sz * back;
+        const x0 = h.l.x + Math.sin(time * 0.13 + h.dir) * 0.9;
+        const z0 = h.l.z + Math.cos(time * 0.11 + h.dir) * 0.9;
+        const hit = ferry.clearOf(x0 + h.sx, z0 + h.sz, 0.85, push);
+        if (hit) {
+          h.sx += push.x; h.sz += push.z;
+          if (!h.touching) { h.tilt = clamp(0.12 + Math.abs(ferry.speed) * 0.05, 0, 0.45); touched(h.l); }
+        }
+        h.touching = hit;
+        h.tilt *= Math.exp(-0.8 * dt);
+        const rock = Math.sin(time * 5.5) * h.tilt;
+        const x = x0 + h.sx;
+        const z = z0 + h.sz;
         const y = swell(x, z, time);
         h.l.y = y + 0.72;
-        euler.set((swell(x, z + 1, time) - y) * -0.9, h.dir + Math.sin(time * 0.1 + h.dir) * 0.5, (swell(x + 1, z, time) - y) * 0.9);
+        euler.set((swell(x, z + 1, time) - y) * -0.9 + rock, h.dir + Math.sin(time * 0.1 + h.dir) * 0.5, (swell(x + 1, z, time) - y) * 0.9 + rock * 0.7);
         matrix.compose(at.set(x, h.l.y, z), quat.setFromEuler(euler), one);
         raftMesh.setMatrixAt(i, matrix);
         h.mesh.position.copy(at);

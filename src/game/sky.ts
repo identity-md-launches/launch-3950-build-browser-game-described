@@ -29,7 +29,7 @@ void main() {
 
 const fragmentShader = /* glsl */ `
 uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGlow; uniform vec3 uFog; uniform vec3 uSun; uniform vec3 uMoon;
-uniform float uNight; uniform float uTime; uniform float uDisc;
+uniform float uNight; uniform float uTime; uniform float uDisc; uniform float uRain; uniform float uBow;
 varying vec3 vDir;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vnoise(vec2 p) {
@@ -46,9 +46,17 @@ void main() {
   // Long, thin clouds that catch the colour of the sun from below.
   vec2 c = d.xz / (up + 0.16) * vec2(0.75, 2.1) + vec2(uTime * 0.006, 0.0);
   float n = vnoise(c) * 0.5 + vnoise(c * 2.1 + 4.0) * 0.27 + vnoise(c * 4.3) * 0.15 + vnoise(c * 8.7) * 0.08;
-  float cloud = smoothstep(0.5, 0.8, n) * smoothstep(0.015, 0.16, up) * (1.0 - smoothstep(0.55, 0.95, up));
+  float cloud = smoothstep(0.5 - uRain * 0.3, 0.8 - uRain * 0.28, n) * smoothstep(0.015, 0.16, up) * (1.0 - smoothstep(0.55, 0.95, up));
   vec3 lit = mix(uHorizon * 1.05 + uGlow * pow(toSun, 3.0) * 0.5, uZenith * 1.7 + 0.01, uNight);
   sky = mix(sky, lit, cloud * mix(0.62, 0.3, uNight));
+  sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.5, 0.2))) * vec3(0.8, 0.86, 0.95), uRain * 0.42);
+  // The rainbow after the shower, where a rainbow stands: 42 degrees about the point opposite the sun.
+  if (uBow > 0.01 && d.y > 0.0) {
+    float t = (degrees(acos(clamp(-dot(d, uSun), -1.0, 1.0))) - 39.6) / 3.6;
+    float band = smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.84, 1.0, t));
+    vec3 hues = vec3(smoothstep(0.42, 0.78, t) + 0.3 * (1.0 - smoothstep(0.0, 0.3, t)), smoothstep(0.16, 0.46, t) * (1.0 - smoothstep(0.66, 0.94, t)), 1.0 - smoothstep(0.24, 0.58, t));
+    sky += hues * band * uBow * 0.3 * smoothstep(0.0, 0.05, d.y) + vec3(0.05) * uBow * (1.0 - smoothstep(-6.0, 0.4, t));
+  }
   // Stars, each in a cell of its own, twinkling slowly.
   if (uNight > 0.01 && d.y > 0.0) {
     vec2 s = d.xz / (d.y + 0.42) * 58.0;
@@ -82,7 +90,7 @@ export interface Sky {
   /** 0 by day, 1 at night. */
   readonly night: number;
   /** `day` is 0 to 1. The focus is where the shadows are drawn, the eye is where the sky is centred. */
-  update(dt: number, day: number, focus: THREE.Vector3, eye: THREE.Vector3): void;
+  update(dt: number, day: number, focus: THREE.Vector3, eye: THREE.Vector3, rain: number, rainbow: number): void;
 }
 
 export function makeSky(kit: Kit, scene: THREE.Scene): Sky {
@@ -90,6 +98,7 @@ export function makeSky(kit: Kit, scene: THREE.Scene): Sky {
     uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFog: { value: new THREE.Color() },
     uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0.62, 0.5, 0.35).normalize() },
     uNight: { value: 0 }, uTime: { value: 0 }, uDisc: { value: 1 },
+    uRain: { value: 0 }, uBow: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, side: THREE.BackSide, depthWrite: false, fog: false });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), material);
@@ -132,7 +141,9 @@ export function makeSky(kit: Kit, scene: THREE.Scene): Sky {
     horizon: uniforms.uHorizon.value,
     zenith: uniforms.uZenith.value,
     get night() { return night; },
-    update(dt, day, focus, eye) {
+    update(dt, day, focus, eye, rain, rainbow) {
+      uniforms.uRain.value = rain;
+      uniforms.uBow.value = rainbow;
       let i = 0;
       while (i < HOURS.length - 2 && HOURS[i + 1].at < day) i += 1;
       const from = HOURS[i];
@@ -159,7 +170,7 @@ export function makeSky(kit: Kit, scene: THREE.Scene): Sky {
       lightDirection.normalize();
       mix(sun.color, from.light, to.light, k);
       const handover = moonlit ? smooth(0.55, 0.66, day) : 1 - smooth(0.46, 0.55, day);
-      sun.intensity = lerp(from.power, to.power, k) * handover;
+      sun.intensity = lerp(from.power, to.power, k) * handover * (1 - rain * 0.5);
       sun.target.position.copy(focus);
       sun.position.copy(focus).addScaledVector(lightDirection, 130);
       hemi.color.copy(uniforms.uZenith.value).lerp(uniforms.uHorizon.value, 0.45);
@@ -167,7 +178,7 @@ export function makeSky(kit: Kit, scene: THREE.Scene): Sky {
       hemi.intensity = lerp(from.ambient, to.ambient, k) * 1.25;
       dome.position.copy(eye);
 
-      if (takenAt < 0 || Math.abs(day - takenAt) > 0.022) {
+      if (takenAt < 0 || Math.abs(day - takenAt) > 0.02) {
         takenAt = day;
         const next = generator.fromScene(mirrorScene, 0.03, 0.1, 100, { size: 64 });
         scene.environment = next.texture;

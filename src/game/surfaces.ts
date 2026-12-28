@@ -5,6 +5,15 @@ import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { clamp, makeRng, tileField } from './maths';
 
+// Three's relief shading divides by the size of a triangle on the screen. Seen edge on, that is nothing, the
+// normal comes out as no number at all, and the glow pass would spread that one point over the whole picture.
+// Where it happens the plain normal is used instead.
+const reliefShading = THREE.ShaderChunk.bumpmap_pars_fragment;
+THREE.ShaderChunk.bumpmap_pars_fragment = reliefShading.replace(
+  'return normalize( abs( fDet ) * surf_norm - vGrad );',
+  'vec3 bent = abs( fDet ) * surf_norm - vGrad; float bentSize = dot( bent, bent ); return bentSize > 1e-24 && bentSize < 1e24 ? bent / sqrt( bentSize ) : surf_norm;',
+);
+
 export const context = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => canvas.getContext('2d') as CanvasRenderingContext2D;
 
 function wrap(canvas: HTMLCanvasElement, colour: boolean): THREE.CanvasTexture {

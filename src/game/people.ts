@@ -12,7 +12,16 @@ export interface Figure {
   group: THREE.Group;
   /** Lifts and waves the arm: 0 is at rest, 1 is a full wave. */
   pose(time: number, wave: number, walking: number, glow: number): void;
+  /** How far the umbrella is up, 0 to 1. */
+  shelter(open: number): void;
 }
+
+/** Cloth seen from both sides, made once and shared by every umbrella. */
+let bothSides: THREE.MeshStandardMaterial | null = null;
+const brollyLook = (surfaces: Surfaces): THREE.MeshStandardMaterial => {
+  if (!bothSides) { bothSides = surfaces.cloth.clone(); bothSides.side = THREE.DoubleSide; }
+  return bothSides;
+};
 
 export function makeFigure(surfaces: Surfaces, look: Rider): Figure {
   const group = new THREE.Group();
@@ -43,9 +52,20 @@ export function makeFigure(surfaces: Surfaces, look: Rider): Figure {
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 9), paper);
   lamp.position.set(0.22, 0.82, 0.72);
   lift.add(lamp);
+  // An umbrella of oiled paper, for the shower.
+  const brolly = new Joiner(1);
+  brolly.post(0.02, 0.02, 1.25, 0x5a4230, { x: 0.2, y: 1.35, z: 0.12 }, 6);
+  for (let i = 0; i < 10; i += 1) brolly.add(new THREE.ConeGeometry(0.78, 0.32, 1, 1, true, (i / 10) * Math.PI * 2, Math.PI / 5), i % 2 ? look.sash : look.coat, { x: 0.12, y: 1.98, z: 0.06 });
+  const umbrella = brolly.mesh(brollyLook(surfaces));
+  umbrella.visible = false;
+  lift.add(umbrella);
   if (look.small) group.scale.setScalar(0.74);
   return {
     group,
+    shelter(open) {
+      umbrella.visible = open > 0.03;
+      umbrella.scale.set(0.15 + open * 0.85, 0.75 + open * 0.25, 0.15 + open * 0.85);
+    },
     pose(time, wave, walking, glow) {
       arm.rotation.z = -wave * (2.55 + Math.sin(time * 7.5) * 0.34);
       arm.rotation.x = Math.sin(time * 8) * 0.5 * walking;
@@ -67,13 +87,13 @@ interface Traveller {
   /** Seconds in this state. */
   clock: number;
   spoke: boolean; hung: boolean; trips: number;
-  x: number; y: number; z: number; turn: number; wave: number;
+  x: number; y: number; z: number; turn: number; wave: number; dry: number;
 }
 
 export interface PeopleEvents {
   say(who: string, line: string): void;
   /** Someone has reached the shore. */
-  carried(at: Jetty): void;
+  carried(at: Jetty, who: string): void;
   /** Someone has hung their lantern on the string at this jetty. */
   hung(at: Jetty): void;
   step(): void;
@@ -89,9 +109,13 @@ export interface People {
   readonly first: { name: string; to: Jetty } | null;
   /** True while someone is stepping on or off. */
   readonly busy: boolean;
+  /** Someone comes down to this jetty and waits for the ferry. False if nobody is free or there is no room. */
+  invite(at: Jetty): boolean;
+  /** Someone aboard says one of these, if there is anyone aboard. */
+  remark(lines: readonly string[]): void;
   /** Everyone in earshot looks round and waves. */
   hail(): void;
-  update(dt: number, time: number, night: number, open: boolean): void;
+  update(dt: number, time: number, night: number, open: boolean, rain: number): void;
   reset(): void;
 }
 
@@ -100,7 +124,7 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
     const figure = makeFigure(surfaces, rider);
     figure.group.visible = false;
     scene.add(figure.group);
-    return { rider, figure, state: 'away', from: QUAY, to: GROVE, place: 0, seat: 0, clock: 0, spoke: false, hung: false, trips: 0, x: 0, y: 0, z: 0, turn: 0, wave: 0 };
+    return { rider, figure, state: 'away', from: QUAY, to: GROVE, place: 0, seat: 0, clock: 0, spoke: false, hung: false, trips: 0, x: 0, y: 0, z: 0, turn: 0, wave: 0, dry: 0 };
   });
   const spot = new THREE.Vector3();
   let nextArrival = 0;
@@ -117,11 +141,13 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
   const inState = (state: State, j: Jetty): Traveller[] => all.filter((t) => t.state === state && t.from === j);
   const riding = (): Traveller[] => all.filter((t) => t.state === 'aboard' || t.state === 'boarding');
   const enter = (t: Traveller, state: State): void => { t.state = state; t.clock = 0; };
-  const waitAt = (t: Traveller, from: Jetty, to: Jetty): void => {
+  const waitAt = (t: Traveller, from: Jetty, to: Jetty, walking = true): void => {
     t.from = from; t.to = to; t.place = inState('waiting', from).length; t.spoke = false; t.hung = false;
     enter(t, 'waiting');
     queue(from, t.place, spot);
+    // They come down the planks from the shore, unless the evening begins with them already there.
     t.x = spot.x; t.y = spot.y; t.z = spot.z; t.turn = Math.atan2(-from.outX, -from.outZ);
+    if (walking) { t.x += from.outX * (JETTY_LENGTH - 1.5); t.z += from.outZ * (JETTY_LENGTH - 1.5); }
   };
   const another = (not: Jetty): Jetty => {
     const others = JETTIES.filter((j) => j !== not);
@@ -140,21 +166,32 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
       return t ? { name: t.rider.name, to: t.to } : null;
     },
     get busy() { return all.some((t) => t.state === 'boarding' || (t.state === 'leaving' && t.clock < 1.2)); },
+    invite(at) {
+      const free = all.filter((t) => t.state === 'away').sort((a, b) => a.trips - b.trips)[0];
+      if (!free || inState('waiting', at).length > 2) return false;
+      waitAt(free, at, another(at));
+      return true;
+    },
+    remark(lines) {
+      const aboard = all.filter((t) => t.state === 'aboard');
+      const who = aboard[Math.floor(Math.random() * aboard.length)];
+      if (who) events.say(who.rider.name, lines[Math.floor(Math.random() * lines.length)]);
+    },
     hail() { hailed = 2.6; },
     reset() {
       for (const t of all) { enter(t, 'away'); t.figure.group.visible = false; t.trips = 0; }
       // Shuffled, so each evening begins with different company.
       all.sort(() => Math.random() - 0.5);
-      waitAt(all[0], QUAY, GROVE);
-      waitAt(all[1], QUAY, SHRINE);
-      waitAt(all[2], SHRINE, LIGHT);
-      waitAt(all[3], GROVE, QUAY);
+      waitAt(all[0], QUAY, GROVE, false);
+      waitAt(all[1], QUAY, SHRINE, false);
+      waitAt(all[2], SHRINE, LIGHT, false);
+      waitAt(all[3], GROVE, QUAY, false);
       nextArrival = 16;
       handover = 1.6;
       hailed = 0;
       order = 0;
     },
-    update(dt, time, night, open) {
+    update(dt, time, night, open, rain) {
       hailed = Math.max(0, hailed - dt);
       handover = Math.max(0, handover - dt);
       nextArrival -= dt;
@@ -162,22 +199,22 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
         const waiting = all.filter((t) => t.state === 'waiting').length;
         const quiet = JETTIES.filter((j) => j !== ferry.near && inState('waiting', j).length < 2).sort((a, b) => inState('waiting', a).length - inState('waiting', b).length || Math.random() - 0.5);
         const free = all.filter((t) => t.state === 'away').sort((a, b) => a.trips - b.trips);
-        if (waiting < 4 && quiet[0] && free[0]) waitAt(free[0], quiet[0], another(quiet[0]));
-        nextArrival = 11;
+        if (waiting < 3 && quiet[0] && free[0]) waitAt(free[0], quiet[0], another(quiet[0]));
+        nextArrival = 15;
       }
 
       // At a jetty people step off first, then on, one at a time.
       const here = ferry.moored;
       if (here && handover <= 0 && Math.hypot(ferry.x - here.berthX, ferry.z - here.berthZ) < 1.4) {
         const off = all.find((t) => t.state === 'aboard' && t.to === here);
-        const on = all.filter((t) => t.state === 'waiting' && t.from === here).sort((a, b) => a.place - b.place)[0];
+        const on = all.filter((t) => t.state === 'waiting' && t.from === here && Math.hypot(queue(here, t.place, spot).x - t.x, spot.z - t.z) < 0.7).sort((a, b) => a.place - b.place)[0];
         const free = SEATS.findIndex((_s, i) => !riding().some((t) => t.seat === i));
         if (off) {
           enter(off, 'leaving');
           const lines = FAREWELLS[here.id];
           events.say(off.rider.name, lines[off.trips % lines.length]);
           off.trips += 1;
-          events.carried(here);
+          events.carried(here, off.rider.name);
           events.step();
           handover = 1.1;
         } else if (on && free >= 0) {
@@ -208,10 +245,10 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
           t.x += (spot.x - t.x) * k;
           t.z += (spot.z - t.z) * k;
           t.y = DECK_Y;
-          turn = Math.atan2(ferry.x - t.x, ferry.z - t.z);
+          turn = step > 0.6 ? Math.atan2(spot.x - t.x, spot.z - t.z) : Math.atan2(ferry.x - t.x, ferry.z - t.z);
           // A wave every so often, and a steady one when the ferry is near enough to see it.
           const far = Math.sin(time * 0.55 + t.rider.coat) > 0.35 ? 1 : 0;
-          wave = hailed > 0 ? 1 : toFerry < 45 && ferry.moored !== t.from ? 1 : far;
+          wave = step > 0.6 ? 0 : hailed > 0 ? 1 : toFerry < 45 && ferry.moored !== t.from ? 1 : far;
         } else if (t.state === 'boarding' || (t.state === 'leaving' && t.clock < 1.2)) {
           // A step across the gap, over the rail.
           const k = clamp(t.clock / 1.2, 0, 1);
@@ -255,6 +292,9 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
         }
         t.wave += (wave - t.wave) * ease(7, dt);
         t.turn += turnTo(t.turn, turn) * ease(6, dt);
+        // The awning keeps those aboard dry; everyone ashore puts an umbrella up.
+        t.dry += ((t.state === 'waiting' || (t.state === 'leaving' && t.clock > 1.2) ? smooth(0.15, 0.4, rain) : 0) - t.dry) * ease(5, dt);
+        t.figure.shelter(t.dry);
         g.position.set(t.x, t.y, t.z);
         g.rotation.y = t.turn;
         t.figure.pose(time, t.wave, walking, t.hung ? 0 : lerp(0.12, 1, night));

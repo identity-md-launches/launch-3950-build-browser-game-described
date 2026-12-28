@@ -16,6 +16,12 @@ export const RIDERS: Rider[] = [
   { name: 'Tomas', coat: 0x7a6a52, sash: 0xa83c32, hat: 'cap', aboard: ['Leave the tiller a moment. She drifts well.', 'I have walked round this bay. It is better across.'] },
 ];
 
+/** Said by someone aboard when a wish is set down on the water. */
+export const WISH_LINES = ['Look, it stays lit.', 'I folded that one twice to get the bow right.', 'They say the lilies read them at night.', 'There it goes. Do not tell me what it says.', 'Someone ashore will see that and come down.', 'Look how the leaves come up to hold it.', 'I wished for exactly this, you know.', 'Mind the candle. There. Perfect.'];
+
+/** Said by someone aboard when the lanternfish leap. The first only when one of them has a lantern to light. */
+export const FISH_LINES = ['One of them is carrying a light!', 'Oh! They came right up to us.', 'Hold still, hold still. Look at them.', 'In all my years, never so close.'];
+
 export const GREETINGS = ['{to}, if you are going that way.', 'Room for one more? {to}, please.', 'Good evening. {to}, whenever you like.', 'To {to}. I have all evening.'];
 
 export const FAREWELLS: Record<PlaceId, string[]> = {
