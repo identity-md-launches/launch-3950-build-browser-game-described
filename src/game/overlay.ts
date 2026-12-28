@@ -2,7 +2,7 @@
 // waiting there, the way to turn for one that is out of sight, and what the hand
 // can do now. All of it is placed from the room the kit reports.
 import * as THREE from 'three';
-import type { Kit } from '../platform/kit/types';
+import type { HudLayout, Kit, Rect } from '../platform/kit/types';
 import type { Aim } from './aims';
 import type { Hint } from './lessons';
 import { context } from './surfaces';
@@ -26,6 +26,8 @@ const FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 const PAPER = '#fff3dc';
 const INK = 'rgba(20, 18, 30, 0.82)';
 const LAMP = '#ffb45c';
+/** Behind the kit's own read-outs: lighter than a label, dark enough for small letters. */
+const PLATE = 'rgba(20, 18, 30, 0.62)';
 type Device = 'keyboard' | 'touch' | 'gamepad';
 /** What is written on the key cap. A touch screen has the button itself, so there it needs none. */
 const KEYS: Record<Hint['key'], { keyboard: string; gamepad: string }> = {
@@ -44,6 +46,30 @@ export function makeOverlay(kit: Kit): Overlay {
   let promptShown = 0;
   let last: Hint = { text: '', key: 'none' };
   let aimsShown = 0;
+
+  /** A plate behind one of the kit's read-outs, so that its thin letters hold against a bright sky or sunlit water. */
+  const plate = (box: Box, corners: number[]): void => {
+    c.beginPath();
+    c.roundRect(box.l, box.t, box.r - box.l, box.b - box.t, corners);
+    c.fillStyle = PLATE;
+    c.fill();
+  };
+  /** The room of a read-out with some air round it, kept inside the view. */
+  const around = (rect: Rect, x: number, y: number, width: number, height: number): Box => ({
+    l: Math.max(3, rect.left - x), t: Math.max(3, rect.top - y), r: Math.min(width - 3, rect.right + x), b: Math.min(height - 3, rect.bottom + y),
+  });
+  const plates = (layout: HudLayout): void => {
+    const { objective, meters, counters, width, height } = layout;
+    // The kit's own accent bar is the left edge of the first plate.
+    if (objective) plate({ ...around(objective, 12, 6, width, height), l: objective.left }, [0, 10, 10, 0]);
+    const low = meters ? around(meters, 10, layout.shape === 'wide' ? 7 : 4, width, height) : null;
+    const count = counters ? around(counters, layout.shape === 'short' ? 7 : 12, layout.shape === 'short' ? 4 : 7, width, height) : null;
+    if (low && count && meets(low, count)) plate({ l: Math.min(low.l, count.l), t: low.t, r: Math.max(low.r, count.r), b: count.b }, [12]);
+    else {
+      if (low) plate(low, [10]);
+      if (count) plate(count, [12]);
+    }
+  };
 
   const pill = (box: Box, strong: boolean): void => {
     c.beginPath();
@@ -120,6 +146,8 @@ export function makeOverlay(kit: Kit): Overlay {
       const margin = phone ? 10 : 18;
       const room: Box = { l: layout.free.left + margin, t: layout.free.top + margin, r: layout.free.right - margin, b: layout.free.bottom - margin };
       c.clearRect(0, 0, canvas.width, canvas.height);
+      c.globalAlpha = 1;
+      plates(layout);
       if (room.r - room.l < 90 || room.b - room.t < 40) return;
       c.textBaseline = 'middle';
       c.textAlign = 'center';

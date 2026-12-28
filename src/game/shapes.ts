@@ -50,8 +50,8 @@ export function groundPatch(cx: number, cz: number, inner: number, outer: number
   return g;
 }
 
-/** A clump of leaves, or a boulder: a ball pushed in and out so no two sides match, darker underneath. */
-export function clump(radius: number, seed: number, detail = 2): THREE.BufferGeometry {
+/** A clump of leaves, or a boulder: a ball pushed in and out so no two sides match, darker underneath. Leaves take the light softly, stone in facets. */
+export function clump(radius: number, seed: number, detail = 2, leafy = false): THREE.BufferGeometry {
   const g = new THREE.IcosahedronGeometry(radius, detail);
   const p = g.getAttribute('position');
   const colours = new Float32Array(p.count * 3);
@@ -66,40 +66,50 @@ export function clump(radius: number, seed: number, detail = 2): THREE.BufferGeo
   }
   g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
   g.computeVertexNormals();
+  if (leafy) {
+    const n = g.getAttribute('normal');
+    const flat = new THREE.Vector3();
+    const out = new THREE.Vector3();
+    for (let i = 0; i < p.count; i += 1) {
+      out.set(p.getX(i), p.getY(i), p.getZ(i)).normalize();
+      flat.set(n.getX(i), n.getY(i), n.getZ(i)).lerp(out, 0.82).normalize();
+      n.setXYZ(i, flat.x, flat.y, flat.z);
+    }
+  }
   return g;
 }
 
 /** Flat cushions of needles on a leaning trunk, as pines grow by the sea. */
-export function pineTree(): THREE.BufferGeometry {
+export function pineTree(detail = 1): THREE.BufferGeometry {
   const j = new Joiner(0.5);
   j.post(0.1, 0.24, 3.2, 0x5a4230, { y: 1.6 }, 6);
   const tiers: Array<[number, number, number, number]> = [[1.7, 2.1, 0.3, 0.1], [1.35, 3.05, -0.4, 0.3], [1.05, 3.9, 0.25, -0.3], [0.65, 4.6, 0, 0]];
-  tiers.forEach(([r, y, x, z], i) => { j.add(clump(r, 3 + i * 5, 1), 0x39603f, { x, y, z, sy: 0.5, ry: i }); });
+  tiers.forEach(([r, y, x, z], i) => { j.add(clump(r, 3 + i * 5, detail, true), 0x39603f, { x, y, z, sy: 0.5, ry: i }); });
   return j.geometry();
 }
 
 export function orangeTree(): THREE.BufferGeometry {
   const j = new Joiner(0.5);
   j.post(0.12, 0.2, 1.4, 0x6a4c34, { y: 0.7 }, 6);
-  j.add(clump(1.45, 8), 0x4c7a34, { y: 2.2 });
+  j.add(clump(1.45, 8, 2, true), 0x4c7a34, { y: 2.2 });
   const rand = makeRng(5);
   for (let i = 0; i < 15; i += 1) {
     const a = rand() * Math.PI * 2;
     const e = rand() * 1.5 - 0.6;
-    j.ball(0.16, 0xff8a1c, { x: Math.cos(a) * Math.cos(e) * 1.42, y: 2.2 + Math.sin(e) * 1.2, z: Math.sin(a) * Math.cos(e) * 1.42 }, 6);
+    j.add(new THREE.IcosahedronGeometry(0.17), 0xff8a1c, { x: Math.cos(a) * Math.cos(e) * 1.42, y: 2.2 + Math.sin(e) * 1.2, z: Math.sin(a) * Math.cos(e) * 1.42 });
   }
   return j.geometry();
 }
 
 /** One joiner for each material, shared by everything that is built on the shore. */
-export interface Yard { wood: Joiner; plaster: Joiner; roof: Joiner; stone: Joiner; cloth: Joiner; pane: Joiner }
+export interface Yard { wood: Joiner; plaster: Joiner; roof: Joiner; stone: Joiner; rock: Joiner; cloth: Joiner; pane: Joiner }
 
 const WALLS = [0xe9dcc4, 0xdcc9a8, 0xc9d2c8, 0xe2c6b0, 0xd8d6cc];
 const ROOFS = [0x4a5a6e, 0x5a5560, 0x3f5560, 0x6a4c48];
 
-/** A timber house with paper windows. Its front, +z of its own, is turned by `face`. */
-export function house(y: Yard, x: number, z: number, face: number, w: number, d: number, floors: number, pick: () => number): void {
-  const g = heightAt(x, z) - 0.15;
+/** A timber house with paper windows. Its front, +z of its own, is turned by `face`. Returns the top of its chimney. */
+export function house(y: Yard, x: number, z: number, face: number, w: number, d: number, floors: number, pick: () => number, ground = heightAt(x, z)): THREE.Vector3 {
+  const g = ground - 0.15;
   for (const j of [y.wood, y.plaster, y.roof, y.stone, y.cloth, y.pane]) j.at(x, g, z, face);
   const wall = WALLS[Math.floor(pick() * WALLS.length)];
   const tiles = ROOFS[Math.floor(pick() * ROOFS.length)];
@@ -127,4 +137,32 @@ export function house(y: Yard, x: number, z: number, face: number, w: number, d:
     y.roof.add(hipRoof(fw + 1.7, fd + 1.7, last ? 1.7 : 0.55, last ? fw * 0.55 : fw * 0.9), tiles, { y: base + 2.4 });
     if (last) y.wood.box(fw * 0.58, 0.2, 0.26, 0x39302a, { y: base + 4.12 });
   }
+  const top = 0.45 + (floors - 1) * 2.75 + 4.5;
+  const cx = (w - (floors - 1) * 0.9) * 0.24;
+  const cz = -d * 0.14;
+  y.stone.box(0.62, 1.9, 0.62, 0x8f877c, { x: cx, y: top - 0.95, z: cz }).box(0.78, 0.16, 0.78, 0x6f685f, { x: cx, y: top, z: cz });
+  return new THREE.Vector3(x + Math.cos(face) * cx + Math.sin(face) * cz, g + top, z - Math.sin(face) * cx + Math.cos(face) * cz);
+}
+
+/** A round tree in full leaf, pale so that each one can be given its own season. */
+export function broadTree(detail = 1): THREE.BufferGeometry {
+  const j = new Joiner(0.5);
+  j.post(0.1, 0.24, 2.2, 0x8a6a4c, { y: 1.1 }, 6).post(0.05, 0.1, 1.3, 0x8a6a4c, { x: 0.45, y: 2.2, rz: -0.7 }, 5);
+  const crowns: Array<[number, number, number, number]> = [[1.35, 3.1, 0.1, 0], [1, 2.75, 1.05, 0.35], [0.95, 2.9, -0.85, -0.5], [0.8, 4, 0.15, 0.25]];
+  crowns.forEach(([r, y, x, z], i) => { j.add(clump(r, 21 + i * 7, detail, true), 0xd8dcc0, { x, y, z, ry: i * 1.3 }); });
+  return j.geometry();
+}
+
+/** A tuft of grass; tall and thin it is a reed. Some carry a few small flowers. */
+export function tuft(flowers: boolean): THREE.BufferGeometry {
+  const j = new Joiner(0.6);
+  const rand = makeRng(flowers ? 71 : 70);
+  for (let i = 0; i < 7; i += 1) {
+    const a = (i / 7) * Math.PI * 2 + rand() * 0.6;
+    const lean = 0.16 + rand() * 0.42;
+    const h = 0.55 + rand() * 0.5;
+    j.add(new THREE.ConeGeometry(0.055, h, 3, 1, true), i % 3 ? 0xb4c878 : 0x9ab060, { x: Math.sin(a) * (0.08 + lean * h * 0.5), y: h * 0.46, z: Math.cos(a) * (0.08 + lean * h * 0.5), rx: Math.cos(a) * lean, rz: -Math.sin(a) * lean });
+  }
+  if (flowers) for (let i = 0; i < 4; i += 1) j.add(new THREE.OctahedronGeometry(0.075), i % 2 ? 0xfff4e0 : 0xffc6d2, { x: (rand() - 0.5) * 0.7, y: 0.6 + rand() * 0.35, z: (rand() - 0.5) * 0.7 });
+  return j.geometry();
 }

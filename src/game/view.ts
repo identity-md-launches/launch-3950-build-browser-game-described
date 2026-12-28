@@ -18,6 +18,8 @@ export interface View {
 
 export function makeView(kit: Kit): View {
   const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.3, 1400);
+  // Small things that the water need not mirror are on the second layer.
+  camera.layers.enable(1);
   let yaw = 0;
   let pitch = 0.3;
   let still = 9;

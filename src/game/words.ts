@@ -22,6 +22,9 @@ export const WISH_LINES = ['Look, it stays lit.', 'I folded that one twice to ge
 /** Said by someone aboard when the lanternfish leap. The first only when one of them has a lantern to light. */
 export const FISH_LINES = ['One of them is carrying a light!', 'Oh! They came right up to us.', 'Hold still, hold still. Look at them.', 'In all my years, never so close.'];
 
+/** Said by someone aboard while the fireworks go up. */
+export const SHOW_LINES = ['Oh, a willow. Those are my favourite.', 'You can hear them come back off the hills.', 'Look down. They are in the water too.', 'Everyone on the quay has stopped to look.', 'Nobody say anything for a moment.', 'We used to count them. I never got past thirty.'];
+
 export const GREETINGS = ['{to}, if you are going that way.', 'Room for one more? {to}, please.', 'Good evening. {to}, whenever you like.', 'To {to}. I have all evening.'];
 
 export const FAREWELLS: Record<PlaceId, string[]> = {

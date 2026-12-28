@@ -28,7 +28,7 @@ void main() {
 const fragmentShader = /* glsl */ `
 uniform float uTime; uniform float uReflect; uniform float uNight;
 uniform vec3 uDeep; uniform vec3 uHorizon; uniform vec3 uZenith; uniform vec3 uFog; uniform vec3 uLight; uniform vec3 uLightDir;
-uniform float uFogDensity; uniform float uRain;
+uniform float uFogDensity; uniform float uRain; uniform vec3 uShow; uniform vec3 uShowAt;
 uniform sampler2D uRipples; uniform sampler2D uShore; uniform sampler2D uPicture;
 varying vec3 vWorld; varying vec4 vScreen; varying vec2 vSlope;
 /** One ring in each cell, opening where a drop has just fallen. */
@@ -74,12 +74,20 @@ void main() {
   float bed = texture2D(uShore, at).r * inside;
   float shallow = smoothstep(0.35, 0.95, bed);
   float daylight = 1.0 - uNight * 0.82;
-  vec3 body = mix(uDeep, uDeep * vec3(1.25, 1.75, 1.5) + vec3(0.03, 0.07, 0.05) * daylight, shallow);
+  vec3 body = mix(uDeep, uDeep * vec3(1.25, 1.5, 1.32) + vec3(0.035, 0.055, 0.04) * daylight, shallow);
   body *= 0.75 + 0.5 * r1.z;
   vec3 colour = mix(body, mirror, clamp(fresnel, 0.0, 0.94));
 
   float glint = pow(max(dot(bounce, uLightDir), 0.0), 240.0);
   colour += uLight * glint * 0.9;
+  // A shell bursting over the bay lays its colour on every wave that leans that way.
+  if (uShow.r + uShow.g + uShow.b > 0.004) {
+    vec3 toShow = normalize(uShowAt - vWorld);
+    vec3 rough = normalize(vec3(n.x * 1.7, 1.0, n.z * 1.7));
+    vec3 off = reflect(-v, rough);
+    float lined = max(dot(normalize(vec3(off.x, 0.0, off.z)), normalize(vec3(toShow.x, 0.0, toShow.z))), 0.0);
+    colour += uShow * (pow(lined, 34.0) * smoothstep(0.12, 0.55, off.y) * (0.25 + r3.z) * 0.8 + pow(max(dot(off, toShow), 0.0), 9.0) * 0.35);
+  }
   float lap = smoothstep(0.76, 0.99, bed + (r2.z - 0.5) * 0.24 + sin(uTime * 0.7 + p.x * 0.12 + p.y * 0.1) * 0.025) * inside;
   colour = mix(colour, (uHorizon * 0.7 + 0.18) * daylight, lap * 0.55 * smoothstep(0.3, 0.62, r3.z));
 
@@ -97,7 +105,8 @@ void main() {
 export interface Water {
   /** Seconds since the harbour was made. Everything afloat rides the swell by this clock. */
   readonly time: number;
-  update(dt: number, rain: number): void;
+  /** `show` is the light of a firework, if one is burning. */
+  update(dt: number, rain: number, show: THREE.PointLight): void;
   /** Draws the reflection. Call before the scene itself is drawn. */
   reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
 }
@@ -122,7 +131,7 @@ export function makeWater(kit: Kit, scene: THREE.Scene, sky: Sky, surfaces: Surf
     uTime: { value: 0 }, uReflect: { value: 0 }, uNight: { value: 0 },
     uMirror: { value: new THREE.Matrix4() },
     uDeep: { value: sky.waterColour }, uHorizon: { value: sky.horizon }, uZenith: { value: sky.zenith }, uFog: { value: sky.fog.color },
-    uLight: { value: new THREE.Color() }, uLightDir: { value: sky.lightDirection }, uFogDensity: { value: sky.fog.density }, uRain: { value: 0 },
+    uLight: { value: new THREE.Color() }, uLightDir: { value: sky.lightDirection }, uFogDensity: { value: sky.fog.density }, uRain: { value: 0 }, uShow: { value: new THREE.Color(0) }, uShowAt: { value: new THREE.Vector3(0, 40, -112) },
     uRipples: { value: surfaces.ripples }, uShore: { value: shore }, uPicture: { value: picture.texture },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader });
@@ -149,7 +158,9 @@ export function makeWater(kit: Kit, scene: THREE.Scene, sky: Sky, surfaces: Surf
 
   return {
     get time() { return uniforms.uTime.value; },
-    update(dt, rain) {
+    update(dt, rain, show) {
+      uniforms.uShow.value.copy(show.color).multiplyScalar(show.intensity * 0.0021);
+      uniforms.uShowAt.value.copy(show.position);
       uniforms.uTime.value += dt;
       uniforms.uRain.value = rain;
       uniforms.uFogDensity.value = sky.fog.density;

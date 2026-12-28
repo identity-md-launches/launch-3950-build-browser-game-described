@@ -59,7 +59,7 @@ export function heightAt(x: number, z: number): number {
   h = lerp(h, -6, mouth(x, z));
   for (const m of MOUNDS) {
     const k = 1 - ((x - m.x) ** 2 + (z - m.z) ** 2) / (m.r * m.r);
-    if (k > 0) h = Math.max(h, -6 + (m.h + 6) * Math.pow(smooth(0, 1, k), 0.55) + (fbm(x * 0.22, z * 0.22) - 0.5) * Math.min(2.2, m.h * 0.35) * k);
+    if (k > 0) h = Math.max(h, -6 + (m.h + 6) * Math.pow(smooth(0, 1, k), 0.55) + (fbm(x * 0.22, z * 0.22) - 0.5) * Math.min(2.2, m.h * 0.35) * k + (m.h > 10 ? (fbm(x * 0.021 + 3, z * 0.021) - 0.55) * m.h * 1.5 * smooth(0, 0.6, k) : 0));
   }
   return h;
 }

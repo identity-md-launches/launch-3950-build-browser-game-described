@@ -47,12 +47,20 @@ interface School extends Shoal { goalX: number; goalZ: number; fish: Fish[]; sta
 export function makeShoals(scene: THREE.Scene, surfaces: Surfaces, events: ShoalEvents): Shoals {
   const rand = makeRng(515);
   const shape = new Joiner(1);
-  shape.ball(0.2, 0xd8fff4, { sx: 0.62, sy: 0.55, sz: 1.9 }, 10);
-  shape.add(new THREE.ConeGeometry(0.17, 0.34, 4), 0x8fe8da, { z: -0.46, rx: Math.PI / 2, sx: 0.35 });
-  shape.box(0.03, 0.16, 0.22, 0x8fe8da, { y: 0.12, z: -0.04 });
+  // A dark back and a pale belly, with a line of light along each side and in the fins. Only what is pale shines.
+  shape.ball(0.2, 0x1c5058, { sx: 0.6, sy: 0.6, sz: 1.9 }, 14).ball(0.19, 0x8fd8cc, { y: -0.03, sx: 0.58, sy: 0.5, sz: 1.8 }, 12).ball(0.2, 0xf2fff8, { y: 0.012, sx: 0.64, sy: 0.13, sz: 1.72 }, 12);
+  for (const lean of [-0.5, 0.5]) shape.add(new THREE.ConeGeometry(0.085, 0.34, 5), 0xa8f4e4, { y: lean * 0.17, z: -0.48, rx: Math.PI / 2 + lean, sx: 0.28 });
+  shape.add(new THREE.ConeGeometry(0.09, 0.2, 5), 0x7fe0d0, { y: 0.14, z: -0.04, rx: -0.5, sx: 0.2 });
+  for (const side of [-1, 1]) {
+    shape.add(new THREE.ConeGeometry(0.06, 0.2, 5), 0x7fe0d0, { x: side * 0.14, y: -0.03, z: 0.08, rz: side * 2.1, rx: -0.4, sz: 0.3 });
+    shape.ball(0.026, 0x0a1416, { x: side * 0.093, y: 0.035, z: 0.25 }, 6);
+  }
   const look = surfaces.cloth.clone();
   look.emissive.set(0x3fe8d0);
-  look.roughness = 0.35;
+  look.roughness = 0.28;
+  look.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor.rgb * vColor.rgb;');
+  };
   const total = PLACES.length * FISH;
   const mesh = new THREE.InstancedMesh(shape.geometry(), look, total);
   mesh.frustumCulled = false;

@@ -23,6 +23,9 @@ const brollyLook = (surfaces: Surfaces): THREE.MeshStandardMaterial => {
   return bothSides;
 };
 
+/** The patch of shade under everyone's feet, made once. */
+let footShade: { shape: THREE.PlaneGeometry; look: THREE.MeshBasicMaterial } | null = null;
+
 export function makeFigure(surfaces: Surfaces, look: Rider): Figure {
   const group = new THREE.Group();
   const lift = new THREE.Group();
@@ -59,6 +62,15 @@ export function makeFigure(surfaces: Surfaces, look: Rider): Figure {
   const umbrella = brolly.mesh(brollyLook(surfaces));
   umbrella.visible = false;
   lift.add(umbrella);
+  if (!footShade) {
+    const shape = new THREE.PlaneGeometry(1.15, 1.15);
+    shape.rotateX(-Math.PI / 2);
+    footShade = { shape, look: new THREE.MeshBasicMaterial({ map: surfaces.spot, color: 0x05060a, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -20 }) };
+  }
+  const shade = new THREE.Mesh(footShade.shape, footShade.look);
+  shade.position.y = 0.03;
+  shade.layers.set(1);
+  group.add(shade);
   if (look.small) group.scale.setScalar(0.74);
   return {
     group,
@@ -131,6 +143,7 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
   let handover = 0;
   let hailed = 0;
   let order = 0;
+  let lastRemark = '';
 
   const queue = (j: Jetty, place: number, out: THREE.Vector3): THREE.Vector3 => {
     const along = 1.1 + place * 1.25;
@@ -175,7 +188,11 @@ export function makePeople(scene: THREE.Scene, surfaces: Surfaces, ferry: Ferry,
     remark(lines) {
       const aboard = all.filter((t) => t.state === 'aboard');
       const who = aboard[Math.floor(Math.random() * aboard.length)];
-      if (who) events.say(who.rider.name, lines[Math.floor(Math.random() * lines.length)]);
+      if (!who) return;
+      // Nobody says what has only just been said.
+      const fresh = lines.filter((l) => l !== lastRemark);
+      lastRemark = fresh[Math.floor(Math.random() * fresh.length)] ?? lastRemark;
+      events.say(who.rider.name, lastRemark);
     },
     hail() { hailed = 2.6; },
     reset() {

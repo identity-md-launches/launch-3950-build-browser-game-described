@@ -12,12 +12,12 @@ interface Hour {
 
 // The palette of the evening. `at` is the time of day from 0 (late afternoon) to 1 (night).
 const HOURS: Hour[] = [
-  { at: 0.0, zenith: 0x4f8fc4, horizon: 0xe2cda6, glow: 0xffd890, fog: 0xc6bba4, water: 0x1f6470, light: 0xffe0b0, power: 3.3, ambient: 0.95 },
-  { at: 0.22, zenith: 0x4a78b4, horizon: 0xf2b274, glow: 0xffb052, fog: 0xcf9f7c, water: 0x1f5866, light: 0xffc27a, power: 3.1, ambient: 0.85 },
-  { at: 0.4, zenith: 0x3c4a8c, horizon: 0xff8a58, glow: 0xff6a34, fog: 0xc47c70, water: 0x243f5c, light: 0xff8f52, power: 1.9, ambient: 0.7 },
-  { at: 0.52, zenith: 0x232a62, horizon: 0xb8607c, glow: 0xe05a50, fog: 0x64486e, water: 0x182c4c, light: 0xc87a86, power: 0.3, ambient: 0.62 },
-  { at: 0.66, zenith: 0x10183e, horizon: 0x3c4478, glow: 0x6a4070, fog: 0x283058, water: 0x0e1c38, light: 0x9fb4ff, power: 0.85, ambient: 0.62 },
-  { at: 1.0, zenith: 0x0a1030, horizon: 0x232c5a, glow: 0x2a2c58, fog: 0x1a2248, water: 0x0a162e, light: 0xa8bcff, power: 1.15, ambient: 0.62 },
+  { at: 0.0, zenith: 0x4f8fc4, horizon: 0xf0d6a4, glow: 0xffd27c, fog: 0xd6c4a2, water: 0x1f6470, light: 0xffdca4, power: 3.6, ambient: 1.35 },
+  { at: 0.22, zenith: 0x4a78b4, horizon: 0xf2b274, glow: 0xffb052, fog: 0xcf9f7c, water: 0x1f5866, light: 0xffc27a, power: 3.2, ambient: 1.25 },
+  { at: 0.4, zenith: 0x3c4a8c, horizon: 0xff8a58, glow: 0xff6a34, fog: 0xc47c70, water: 0x243f5c, light: 0xff8f52, power: 2, ambient: 1.1 },
+  { at: 0.52, zenith: 0x232a62, horizon: 0xb8607c, glow: 0xe05a50, fog: 0x64486e, water: 0x182c4c, light: 0xc87a86, power: 0.35, ambient: 1 },
+  { at: 0.66, zenith: 0x10183e, horizon: 0x3c4478, glow: 0x6a4070, fog: 0x283058, water: 0x0e1c38, light: 0x9fb4ff, power: 1.35, ambient: 1 },
+  { at: 1.0, zenith: 0x0a1030, horizon: 0x232c5a, glow: 0x2a2c58, fog: 0x1a2248, water: 0x0a162e, light: 0xa8bcff, power: 1.9, ambient: 1.3 },
 ];
 
 const vertexShader = /* glsl */ `
@@ -59,14 +59,28 @@ void main() {
   }
   // Stars, each in a cell of its own, twinkling slowly.
   if (uNight > 0.01 && d.y > 0.0) {
-    vec2 s = d.xz / (d.y + 0.42) * 58.0;
-    vec2 cell = floor(s);
-    float h = hash(cell);
-    vec2 off = vec2(hash(cell + 7.0), hash(cell + 13.0)) * 0.7 + 0.15;
-    float r = length(fract(s) - off);
-    float star = smoothstep(0.1, 0.0, r) * step(0.8, h) * (0.35 + h * h);
-    star *= 0.7 + 0.3 * sin(uTime * (0.8 + h * 2.0) + h * 40.0);
-    sky += vec3(0.85, 0.9, 1.0) * star * uNight * smoothstep(0.03, 0.3, d.y) * (1.0 - cloud) * 1.5;
+    // Drawn on three faces about the eye, so that none is stretched near the horizon.
+    vec3 a = abs(d);
+    vec2 face = a.y > a.x && a.y > a.z ? d.xz / a.y : a.x > a.z ? d.yz / a.x + 5.0 : d.xy / a.z + 11.0;
+    // The river of stars: a pale band across the sky with dark places in it.
+    vec3 pole = normalize(vec3(0.5, 0.42, -0.76));
+    float across = dot(d, pole);
+    float veil = vnoise(d.xz * 5.0 + d.y * 3.0) * 0.6 + vnoise(d.zx * 12.0 + d.y * 7.0) * 0.4;
+    float river = exp(-across * across * 26.0) * smoothstep(0.22, 0.75, veil);
+    float clear = uNight * smoothstep(0.02, 0.28, d.y) * (1.0 - cloud);
+    sky += vec3(0.30, 0.34, 0.56) * river * clear * 0.2;
+    for (int layer = 0; layer < 2; layer += 1) {
+      vec2 s = face * (layer == 0 ? 34.0 : 78.0) + float(layer) * 3.7;
+      vec2 cell = floor(s);
+      float h = hash(cell);
+      vec2 off = vec2(hash(cell + 7.0), hash(cell + 13.0)) * 0.6 + 0.2;
+      float r = length(fract(s) - off);
+      float wide = layer == 0 ? 0.052 + 0.03 * hash(cell + 3.0) : 0.085;
+      float star = smoothstep(wide, 0.0, r) * step(layer == 0 ? 0.86 : 0.9 - river * 0.45, h);
+      star *= 0.62 + 0.38 * sin(uTime * (0.7 + hash(cell + 21.0) * 2.4) + h * 400.0);
+      vec3 hue = mix(vec3(1.0, 0.86, 0.7), vec3(0.74, 0.85, 1.0), hash(cell + 5.0));
+      sky += hue * star * clear * (layer == 0 ? 2.1 : 0.75);
+    }
   }
   float sunEdge = smoothstep(0.99935, 0.9996, dot(d, uSun));
   sky += vec3(6.0, 3.6, 1.7) * sunEdge * uDisc * smoothstep(-0.01, 0.02, d.y);

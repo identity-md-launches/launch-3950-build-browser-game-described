@@ -22,17 +22,19 @@ import { makeLife } from './life';
 import { clamp, ease, lerp } from './maths';
 import { makeOverlay, type Mark } from './overlay';
 import { makeFigure, makePeople } from './people';
-import { DECK_Y, GROVE, JETTIES, type Jetty, LIGHT, QUAY, RAFT } from './places';
+import { DECK_Y, GROVE, JETTIES, type Jetty, LIGHT, QUAY, RAFT, SHRINE } from './places';
 import { QUIET, SHOAL_REACH, makeShoals } from './shoals';
 import { makeSky } from './sky';
 import { makeSound } from './sound';
 import { makeFireflies, makeFireworks, makeSparks } from './sparks';
 import { makeSurfaces } from './surfaces';
+import { makeTown } from './town';
+import { makeVapour } from './vapour';
 import { makeView } from './view';
 import { makeWater } from './water';
-import { hazeAt, makeRain, rainAt, rainbowAt } from './weather';
+import { hazeAt, makeRain, mistAt, rainAt, rainbowAt } from './weather';
 import { makeWishes, type Spot } from './wishes';
-import { FISH_LINES, WISH_LINES } from './words';
+import { FISH_LINES, SHOW_LINES, WISH_LINES } from './words';
 
 // The evening, in seconds. Sky, people and events are all told the time as a part of DAY.
 const DAY = 390;
@@ -58,17 +60,26 @@ function setup(kit: Kit): Game {
   const water = makeWater(kit, scene, sky, surfaces);
   const land = makeLand(kit, scene, surfaces);
   const ferry = makeFerry(kit, scene, surfaces);
-  const sparks = makeSparks(scene, surfaces.spot, kit.quality === 'low' ? 1600 : 4800);
+  const sparks = makeSparks(scene, kit.quality === 'low' ? 1600 : 5200);
   const lanterns = makeLanterns(scene, surfaces, sparks);
   const life = makeLife(scene, surfaces);
   const wishes = makeWishes(scene, surfaces);
   const boats = makeNightBoats(scene, surfaces);
+  const town = makeTown(kit, scene, surfaces);
+  const vapour = makeVapour(kit, scene, surfaces, land.chimneys);
   const rain = makeRain(kit, scene, sky.horizon);
   const aims = makeAims();
   const lessons = makeLessons();
   const fireflies = makeFireflies(scene, surfaces.spot);
   const sound = makeSound(kit);
-  const fireworks = makeFireworks(kit, scene, sparks, (what, size) => { if (what === 'rise') sound.rise(); else sound.burst(size); });
+  const fireworks = makeFireworks(kit, scene, sparks, (what, size) => {
+    if (what === 'rise') { sound.rise(); return; }
+    sound.burst(size);
+    // Those ashore and aboard look up, and now and then the whole quay is heard.
+    town.cheer();
+    if (Math.random() < 0.35) people.hail();
+    if (cheerRest <= 0) { cheerRest = 5; sound.crowd(size); }
+  });
   const view = makeView(kit);
   const overlay = makeOverlay(kit);
   const { camera } = view;
@@ -95,6 +106,10 @@ function setup(kit: Kit): Game {
   let wishRest = 0;
   let wishSide = 1;
   let bumpRest = 0;
+  let cheerRest = 0;
+  /** Until the bow throws up the next drops, and until someone aboard speaks of the fireworks. */
+  let sprayRest = 0;
+  let showTalk = 0;
   /** The ferry's own lantern, flaring: 1 when it is raised, then dying down. */
   let flare = 0;
   /** People on their way down to a landing because they saw a wish. */
@@ -121,6 +136,9 @@ function setup(kit: Kit): Game {
     const line = lines.shift() ?? '';
     lineLeft = clamp(1.4 + line.length * 0.045, 2.6, 5);
     kit.hud.say(line, lineLeft + 0.6);
+    // Whoever is named at the start of a line is heard to say it.
+    const colon = line.indexOf(': ');
+    if (colon > 0 && colon < 16) sound.voice([...line.slice(0, colon)].reduce((n, _ch, i) => n + line.charCodeAt(i), 0));
   };
 
   /** Puts folded wishes on the benches, or takes one off. */
@@ -130,6 +148,7 @@ function setup(kit: Kit): Game {
   const warm = new THREE.Color(0xffb860).multiplyScalar(2);
   const cool = new THREE.Color(0x58f0d8).multiplyScalar(1.6);
   const foam = new THREE.Color(0xcfe4e8).multiplyScalar(0.7);
+  const drop = new THREE.Color(0xcfe4e8).multiplyScalar(0.22);
   const spray = (x: number, y: number, z: number, colour: THREE.Color, count: number, force: number): void => {
     for (let i = 0; i < count; i += 1) {
       const a = Math.random() * Math.PI * 2;
@@ -278,6 +297,7 @@ function setup(kit: Kit): Game {
     ferry.ring();
     sound.bell();
     people.hail();
+    town.hail();
     life.startle();
     life.ripple(ferry.x, ferry.z, 11, 0.55);
     flare = Math.max(flare, 0.45);
@@ -352,6 +372,7 @@ function setup(kit: Kit): Game {
   // ---- one step of the harbour, shared by play, the title and the end ---------------
   const focus = new THREE.Vector3();
   const show = new THREE.Vector3(RAFT.x, 0, RAFT.z);
+  const nearness = (j: Jetty): number => clamp(1.15 - Math.hypot(ferry.x - j.endX, ferry.z - j.endZ) / 62, 0, 1);
   /** Every light on the water, for the lanternfish to choose from. */
   const glows: Spot[] = [];
   const step = (dt: number, day: number): void => {
@@ -361,7 +382,7 @@ function setup(kit: Kit): Game {
     const wet = rainAt(day);
     sky.fog.density = hazeAt(day);
     sky.update(dt, day, focus, camera.position, wet, rainbowAt(day));
-    water.update(dt, wet);
+    water.update(dt, wet, fireworks.light);
     rain(dt, wet, camera.position);
     const time = water.time;
     const { night } = sky;
@@ -374,16 +395,20 @@ function setup(kit: Kit): Game {
     for (const w of wishes.afloat) glows.push(w);
     shoals.update(dt, time, day, ferry, glows, mode === 'play');
     boats.update(dt, time, day, night, ferry);
+    surfaces.breathe(time);
+    town.update(dt, time, night, wet, mode === 'play' && day >= SHOW_FROM && day < SHOW_TO, ferry);
+    vapour.update(time, sky.horizon, sky.fog, mistAt(day), wet, night);
     people.update(dt, time, night, mode === 'play' && day < 0.84, wet);
     beam += ((deeds.keeper !== 'asleep' || mode === 'title' ? 1 : 0) - beam) * ease(0.8, dt);
     land.update(dt, time, night, beam);
     life.update(dt, time, night);
     fireflies(time, night);
-    sparks.update(dt, kit.hud.canvas.height);
+    sparks.update(dt);
+    cheerRest = Math.max(0, cheerRest - dt);
     keeperWave = Math.max(0, keeperWave - dt);
     keeper.group.rotation.y = Math.atan2(ferry.x - land.keeper.x, ferry.z - land.keeper.z);
     keeper.pose(time, keeperWave > 0 ? 1 : 0, 0, night);
-    if (kit.audio.ctx.state === 'running') sound.update(dt, { speed: Math.abs(ferry.speed), night, quiet: mode === 'play' && day > SHOW_FROM && day < SHOW_TO, rain: wet });
+    if (kit.audio.ctx.state === 'running') sound.update(dt, { speed: Math.abs(ferry.speed), night, quiet: mode === 'play' && day > SHOW_FROM && day < SHOW_TO, rain: wet, day, market: nearness(QUAY), shrine: nearness(SHRINE), rock: nearness(LIGHT) });
   };
 
   const readOuts = (day: number): void => {
@@ -412,6 +437,16 @@ function setup(kit: Kit): Game {
       sound.bump(ferry.bump.force);
       life.ripple(ferry.bump.x, ferry.bump.z, 4 + ferry.bump.force, 0.7);
       spray(ferry.bump.x, 0.3, ferry.bump.z, foam, 8, 1.2 + ferry.bump.force * 0.35);
+    }
+    sprayRest -= dt;
+    if (ferry.speed > 6.2 && sprayRest <= 0 && !ferry.moored) {
+      // Under way, the bow turns up a little water on either side.
+      sprayRest = 0.07;
+      for (const side of [-1, 1]) {
+        ferry.toWorld(side * 0.75, 0.15, 3.7, hand);
+        const out = side * (1.1 + Math.random());
+        sparks.add(hand.x, 0.25, hand.z, Math.cos(ferry.heading) * out + Math.sin(ferry.heading) * 2.5, 1.1 + Math.random() * 0.9, -Math.sin(ferry.heading) * out + Math.cos(ferry.heading) * 2.5, drop, 0.5, 0.13, 6, 0.6);
+      }
     }
     for (const call of callers) {
       call.wait -= dt;
@@ -469,6 +504,7 @@ function setup(kit: Kit): Game {
 
     if (clock > 1) once('morning', evenings() === 0 ? 'Harbour master: Good morning, night pilot. It is half past four, and your day is just beginning.' : 'Harbour master: Good morning, night pilot. The kettle is on, and the bay is all yours.');
     if (day > 0.19) once('rain', 'A sun shower is coming over the hill. It will not stay.');
+    if (day > 0.33 && !told.has('bow')) sound.bow();
     if (day > 0.33) once('bow', 'The rain has passed. Look behind the market: a rainbow.');
     if (day > 0.4) once('dusk', 'The sun is going. Pass close to a floating lantern to light it.');
     if (deeds.keeper === 'asleep' && day > KEEPER_FROM + 0.025) once('keeper', 'The lighthouse is still dark. The keeper must be dozing: ring your bell near the rock.');
@@ -483,6 +519,8 @@ function setup(kit: Kit): Game {
     const partOfShow = (day - SHOW_FROM) / (SHOW_TO - SHOW_FROM);
     fireworks.update(dt, showing ? (partOfShow > 0.86 ? 1 : lerp(0.25, 0.75, partOfShow)) : 0);
     if (showing && watching()) deeds.watched += dt;
+    showTalk -= dt;
+    if (showing && showTalk <= 0 && lines.length === 0) { showTalk = 13; people.remark(SHOW_LINES); }
     const fresh: Aim | null = aims.update(dt, deeds);
     if (fresh) { sound.aim(); flare = 1; spray(ferry.lantern.x, ferry.lantern.y, ferry.lantern.z, warm, 22, 3); say(fresh.done); }
 
@@ -532,7 +570,7 @@ function setup(kit: Kit): Game {
       mode = 'play';
       clock = 0; endingFor = 0; progress = 0;
       deeds = newDeeds();
-      bells = 0; bumps = 0; landings = 0; folded = 0; wishRest = 0; bumpRest = 0; flare = 0;
+      bells = 0; bumps = 0; landings = 0; folded = 0; wishRest = 0; bumpRest = 0; flare = 0; cheerRest = 0; sprayRest = 0; showTalk = 7;
       callers = []; full.clear(); told.clear();
       beam = 0; keeperWave = 0; bellRest = 0;
       tideSaid = 0;
@@ -543,6 +581,7 @@ function setup(kit: Kit): Game {
       wishes.reset();
       shoals.reset();
       boats.reset();
+      town.reset();
       aims.begin(evenings());
       lessons.begin(evenings());
       landed = ferry.moored;
@@ -601,7 +640,7 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Night Ferry',
   tagline: 'One evening on a harbour of paper lanterns',
-  briefing: 'Carry whoever waves, and each leaves you a folded wish. Float one near a landing: lilies open round it, someone comes down to ride, and at dusk the lanternfish gather. The day ends when the last lantern is lit.',
+  briefing: 'Carry whoever waves, bring the oranges to market, ring for the lighthouse keeper, and watch the fireworks from the middle of the bay. Nobody is in a hurry. The day ends when the last lantern is lit.',
   theme: { accent: '#ffb45c', ink: '#fff3dc', surface: '#1a1626' },
   actions: { primary: 'Ring bell', secondary: 'Wish', use: 'Light' },
   setup,

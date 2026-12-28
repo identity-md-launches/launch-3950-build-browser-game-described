@@ -138,7 +138,7 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
   wood.add(new THREE.TorusGeometry(0.36, 0.04, 7, 22), 0x5a3a24, { y: DECK + 1.08, z: -2.48, rx: -0.25 });
   for (let i = 0; i < 4; i += 1) wood.box(0.035, 0.94, 0.035, 0x5a3a24, { y: DECK + 1.08, z: -2.48, rx: -0.25, rz: (i * Math.PI) / 4 });
   // The bell post at the bow, and the mast the lantern hangs from.
-  wood.box(0.1, 1.25, 0.1, 0x70492c, { x: -0.36, y: DECK + 0.62, z: 3.35 }).box(0.1, 1.25, 0.1, 0x70492c, { x: 0.36, y: DECK + 0.62, z: 3.35 }).box(0.95, 0.1, 0.14, 0x70492c, { y: DECK + 1.27, z: 3.35 });
+  wood.box(0.1, 1.45, 0.1, 0x70492c, { x: -0.5, y: DECK + 0.72, z: 3.3 }).box(0.1, 1.45, 0.1, 0x70492c, { x: 0.5, y: DECK + 0.72, z: 3.3 }).box(1.3, 0.11, 0.16, 0x70492c, { y: DECK + 1.48, z: 3.3 });
   wood.post(0.06, 0.09, 4.1, 0x70492c, { y: DECK + 2.05, z: -1.95 }, 8).box(0.07, 0.07, 1, 0x70492c, { y: DECK + 4, z: -2.35 });
   group.add(wood.mesh(surfaces.wood));
 
@@ -157,10 +157,13 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
 
   // The bell swings, so it is a part of its own.
   const bell = new THREE.Group();
-  bell.position.set(0, DECK + 1.2, 3.35);
+  bell.position.set(0, DECK + 1.43, 3.3);
+  bell.scale.setScalar(1.6);
   const profile = [[0.02, 0], [0.09, -0.01], [0.13, -0.08], [0.15, -0.22], [0.2, -0.33], [0.24, -0.37]].map(([r, y]) => new THREE.Vector2(r, y));
   const shell = surfaces.brass.clone();
   shell.side = THREE.DoubleSide;
+  shell.roughness = 0.36;
+  shell.color.set(0xc9963c);
   const cup = new THREE.Mesh(new THREE.LatheGeometry(profile, 20), shell);
   cup.castShadow = true;
   const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), surfaces.brass);
@@ -213,12 +216,16 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
   group.add(pilotMesh);
 
   // ---- the wake: a ribbon laid down behind, wider and fainter as it ages ------
-  const LINKS = 46;
-  const wakePos = new Float32Array(LINKS * 2 * 3);
-  const wakeCol = new Float32Array(LINKS * 2 * 4);
-  const wakeUv = new Float32Array(LINKS * 2 * 2);
+  const LINKS = 52;
+  // Across the ribbon: nothing at the edge, a bright arm, the churned middle, and the same again.
+  const ACROSS = [-1, -0.8, -0.52, 0, 0.52, 0.8, 1];
+  const SHARE = [0, 1, 0.28, 0.75, 0.28, 1, 0];
+  const WIDE = ACROSS.length;
+  const wakePos = new Float32Array(LINKS * WIDE * 3);
+  const wakeCol = new Float32Array(LINKS * WIDE * 4).fill(1);
+  const wakeUv = new Float32Array(LINKS * WIDE * 2);
   const wakeIndex: number[] = [];
-  for (let i = 0; i < LINKS - 1; i += 1) wakeIndex.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  for (let i = 0; i < LINKS - 1; i += 1) for (let k = 0; k < WIDE - 1; k += 1) { const a = i * WIDE + k; wakeIndex.push(a, a + 1, a + WIDE, a + 1, a + WIDE + 1, a + WIDE); }
   const wakeShape = new THREE.BufferGeometry();
   wakeShape.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
   wakeShape.setAttribute('color', new THREE.BufferAttribute(wakeCol, 4));
@@ -229,6 +236,46 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
   wake.frustumCulled = false;
   wake.renderOrder = 1;
   scene.add(wake);
+
+  // Where the hull meets the water: a line of foam that brightens with speed, and the hull's own shade under it.
+  const rim: number[] = [];
+  const rimCol: number[] = [];
+  const rimUv: number[] = [];
+  const rimIndex: number[] = [];
+  // Bow to stern down one side, across the stern, and back up the other.
+  const outline: Array<{ x: number; z: number; nx: number; nz: number }> = [];
+  const half = Array.from({ length: 25 }, (_v, i) => { const u = 0.985 - (i / 24) * 1.965; return { x: Math.max(0.04, beam(u) * 0.86), z: u * 4.4 }; });
+  const add = (px: number, pz: number, nx: number, nz: number): void => { const d = Math.hypot(nx, nz) || 1; outline.push({ x: px, z: pz, nx: nx / d, nz: nz / d }); };
+  half.forEach((p, i) => { const q = half[Math.max(0, i - 1)]; const r = half[Math.min(24, i + 1)]; add(p.x, p.z, q.z - r.z, r.x - q.x); });
+  const stern = half[24];
+  for (let i = 0; i <= 6; i += 1) add(stern.x * (1 - i / 3), stern.z - 0.02, (1 - i / 3) * 0.5, -1);
+  half.slice().reverse().forEach((p, i) => { const q = half[Math.max(0, 24 - i - 1)]; const r = half[Math.min(24, 24 - i + 1)]; add(-p.x, p.z, -(q.z - r.z), r.x - q.x); });
+  let gone = 0;
+  outline.forEach((p, i) => {
+    const prior = outline[Math.max(0, i - 1)];
+    gone += Math.hypot(p.x - prior.x, p.z - prior.z);
+    [0, 0.2, 0.62].forEach((out, k) => {
+      rim.push(p.x + p.nx * out, 0, p.z + p.nz * out);
+      rimCol.push(1, 1, 1, [0.9, 0.75, 0][k]);
+      rimUv.push(0.24 + out * 0.42, gone * 0.3);
+    });
+    if (i < outline.length - 1) for (let k = 0; k < 2; k += 1) { const c = i * 3 + k; rimIndex.push(c, c + 3, c + 1, c + 1, c + 3, c + 4); }
+  });
+  const rimShape = new THREE.BufferGeometry();
+  rimShape.setAttribute('position', new THREE.Float32BufferAttribute(rim, 3));
+  rimShape.setAttribute('color', new THREE.Float32BufferAttribute(rimCol, 4));
+  rimShape.setAttribute('uv', new THREE.Float32BufferAttribute(rimUv, 2));
+  rimShape.setIndex(rimIndex);
+  rimShape.computeVertexNormals();
+  const rimLook = new THREE.MeshLambertMaterial({ map: surfaces.foam, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const waterline = new THREE.Mesh(rimShape, rimLook);
+  waterline.renderOrder = 2;
+  const under = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 13), new THREE.MeshBasicMaterial({ map: surfaces.spot, color: 0x02060a, transparent: true, opacity: 0.6, depthWrite: false }));
+  under.geometry.rotateX(-Math.PI / 2);
+  under.renderOrder = 1;
+  waterline.layers.set(1);
+  under.layers.set(1);
+  scene.add(waterline, under);
   interface Link { x: number; z: number; sx: number; sz: number; age: number; force: number; run: number }
   let links: Link[] = [];
 
@@ -282,34 +329,44 @@ export function makeFerry(kit: Kit, scene: THREE.Scene, surfaces: Surfaces): Fer
     bell.rotation.x = swing;
     clapper.position.z = clamp(-swing * 0.3, -0.14, 0.14);
     lamp.rotation.z = -group.rotation.z * 1.5;
+    waterline.position.set(x, mid + 0.07, z);
+    waterline.rotation.y = heading;
+    rimLook.opacity = 0.34 + 0.12 * Math.sin(time * 1.3) + clamp(Math.abs(speed) / 9, 0, 1) * 0.5;
+    under.position.set(x, 0.29, z);
+    under.rotation.y = heading;
   };
 
   const layWake = (dt: number, time: number): void => {
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
-    const sx = x - fx * 3.9;
-    const sz = z - fz * 3.9;
-    const head = links[0];
-    if (!head || Math.hypot(head.x - sx, head.z - sz) > 0.85) {
-      links.unshift({ x: sx, z: sz, sx: fz, sz: -fx, age: 0, force: clamp(speed / 7, 0, 1), run: head ? head.run + 0.13 : 0 });
+    const sx = x - fx * 3.4;
+    const sz = z - fz * 3.4;
+    // The newest link stays at the stern; when the ferry has moved on far enough it is left behind and another begun.
+    const back = links[1];
+    if (links.length === 0 || (back && Math.hypot(back.x - sx, back.z - sz) > 0.85) || links.length === 1) {
+      links.unshift({ x: sx, z: sz, sx: fz, sz: -fx, age: 0, force: 0, run: links[0] ? links[0].run : 0 });
       if (links.length > LINKS) links.length = LINKS;
     }
+    const head = links[0];
+    const before = links[1];
+    head.x = sx; head.z = sz; head.sx = fz; head.sz = -fx; head.age = 0;
+    head.force = clamp((Math.abs(speed) - 0.6) / 6.5, 0, 1);
+    head.run = before ? before.run + Math.hypot(before.x - sx, before.z - sz) * 0.15 : 0;
     for (let i = 0; i < LINKS; i += 1) {
       const link = links[Math.min(i, links.length - 1)];
-      if (!link) break;
-      if (i < links.length) link.age += dt;
-      const width = 0.75 + link.age * 0.42;
-      const alpha = i >= links.length - 1 ? 0 : link.force * Math.exp(-link.age * 0.42) * smooth(LINKS - 1, LINKS - 14, i) * 0.7;
-      for (const side of [0, 1]) {
-        const s = side ? 1 : -1;
-        const at = i * 2 + side;
-        const px = link.x + link.sx * width * s;
-        const pz = link.z + link.sz * width * s;
+      if (i > 0 && i < links.length) link.age += dt;
+      const width = 1.15 + link.age * 0.55;
+      const alpha = i >= links.length - 1 ? 0 : link.force * Math.exp(-link.age * 0.4) * smooth(LINKS - 1, LINKS - 16, i) * 0.8;
+      for (let k = 0; k < WIDE; k += 1) {
+        const at = i * WIDE + k;
+        const px = link.x + link.sx * width * ACROSS[k];
+        const pz = link.z + link.sz * width * ACROSS[k];
         wakePos[at * 3] = px;
         wakePos[at * 3 + 1] = swell(px, pz, time) + 0.045;
         wakePos[at * 3 + 2] = pz;
-        wakeCol[at * 4] = 1; wakeCol[at * 4 + 1] = 1; wakeCol[at * 4 + 2] = 1; wakeCol[at * 4 + 3] = alpha;
-        wakeUv[at * 2] = side; wakeUv[at * 2 + 1] = link.run;
+        // The churn behind the stern dies first; the two arms travel on.
+        wakeCol[at * 4 + 3] = alpha * SHARE[k] * (Math.abs(ACROSS[k]) < 0.6 ? Math.exp(-link.age * 0.75) : 1);
+        wakeUv[at * 2] = ACROSS[k] * width * 0.32; wakeUv[at * 2 + 1] = link.run;
       }
     }
     wakeShape.getAttribute('position').needsUpdate = true;

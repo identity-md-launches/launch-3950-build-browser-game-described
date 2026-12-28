@@ -59,6 +59,8 @@ export interface Surfaces {
   plaster: THREE.MeshStandardMaterial;
   roof: THREE.MeshStandardMaterial;
   stone: THREE.MeshStandardMaterial;
+  /** Weathered rock, for boulders: no joints, only cracks. */
+  rock: THREE.MeshStandardMaterial;
   leaf: THREE.MeshStandardMaterial;
   cloth: THREE.MeshStandardMaterial;
   ground: THREE.MeshStandardMaterial;
@@ -69,6 +71,10 @@ export interface Surfaces {
   paper: THREE.MeshStandardMaterial;
   /** A soft round spot, for sparks, stars of fireworks and fireflies. */
   spot: THREE.CanvasTexture;
+  /** A ragged puff, for smoke and mist. */
+  puff: THREE.CanvasTexture;
+  /** Moves the leaves. Call once a step. */
+  breathe(time: number): void;
   /** Broken foam, for the wake. */
   foam: THREE.CanvasTexture;
   /** Ripples as slopes, for the water. */
@@ -112,6 +118,12 @@ export function makeSurfaces(kit: Kit): Surfaces {
     const joint = edge < 0.05 + fine[i] * 0.04;
     out.shade = (0.66 + blotch[i] * 0.4 + (fine[i] - 0.5) * 0.24) * (joint ? 0.55 : 1);
     out.height = joint ? 0.1 : 0.55 + blotch[i] * 0.45;
+  });
+  const rock = relief(kit, S, (_x, _y, i, out) => {
+    const crack = clamp(1 - Math.abs(blotch[i] - 0.52) * 26, 0, 1) * clamp((grain[i] - 0.3) * 3, 0, 1);
+    out.shade = (0.62 + grain[i] * 0.22 + fine[i] * 0.24) * (1 - crack * 0.42);
+    out.height = (0.35 + fine[i] * 0.35 + grain[i] * 0.3) * (1 - crack * 0.8);
+    out.warm = (blotch[i] - 0.5) * 0.09;
   });
   const leaf = relief(kit, S, (_x, _y, i, out) => {
     const f = clamp((fine[i] - 0.3) * 2.2, 0, 1);
@@ -183,6 +195,17 @@ export function makeSurfaces(kit: Kit): Surfaces {
   }
   fc.putImageData(fi, 0, 0);
 
+  const puffCanvas = kit.canvas2d(128, 128);
+  const uc = context(puffCanvas);
+  const ui = uc.createImageData(128, 128);
+  const wisps = tileField(128, 4, 4, 4, 41);
+  for (let i = 0; i < 128 * 128; i += 1) {
+    const d = Math.hypot((i % 128) / 64 - 1, Math.floor(i / 128) / 64 - 1);
+    ui.data[i * 4] = 255; ui.data[i * 4 + 1] = 255; ui.data[i * 4 + 2] = 255;
+    ui.data[i * 4 + 3] = clamp((1 - d) * 1.25, 0, 1) ** 1.5 * clamp((wisps[i] - 0.22) * 1.9, 0, 1) * 255;
+  }
+  uc.putImageData(ui, 0, 0);
+
   const waves = tileField(S, 6, 6, 4, 31);
   const slopes = new Uint8Array(S * S * 4);
   for (let y = 0; y < S; y += 1) {
@@ -206,12 +229,29 @@ export function makeSurfaces(kit: Kit): Surfaces {
   ripples.needsUpdate = true;
 
   const groundLook = lit(ground, 0.96, 0.14);
+
+  // A breeze: whatever is made of leaves leans and shivers, more the higher it stands above its root.
+  const wind = { value: 0 };
+  const leafLook = lit(leaf, 0.85, 0.09);
+  leafLook.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = wind;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uWind;').replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        float gust = sin(uWind * 0.9 + instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05);
+        float lift = max(position.y, 0.0);
+        transformed.x += (gust * 0.022 + sin(uWind * 2.7 + instanceMatrix[3].x + position.y) * 0.009) * lift;
+        transformed.z += (gust * 0.013 + cos(uWind * 2.3 + instanceMatrix[3].z + position.y * 1.3) * 0.009) * lift;
+      #endif`);
+  };
   return {
+    breathe(time) { wind.value = time; },
+    rock: lit(rock, 0.82, 0.11),
+    puff: wrap(puffCanvas, true),
     wood: lit(wood, 0.72, 0.022),
     plaster: lit(plaster, 0.9, 0.02),
     roof: lit(roof, 0.55, 0.07),
     stone: lit(stone, 0.88, 0.05),
-    leaf: lit(leaf, 0.85, 0.09),
+    leaf: leafLook,
     cloth: lit(cloth, 0.92, 0.005),
     ground: groundLook,
     brass: new THREE.MeshStandardMaterial({ color: 0xd9a441, map: plaster.map, bumpMap: plaster.bump, bumpScale: 0.004, metalness: 0.95, roughness: 0.26 }),

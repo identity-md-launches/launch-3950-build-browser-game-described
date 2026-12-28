@@ -12,7 +12,10 @@ export const rainAt = (day: number): number => smooth(RAIN_FROM, RAIN_FROM + 0.0
 /** How clear the rainbow is, 0 to 1. */
 export const rainbowAt = (day: number): number => smooth(0.255, 0.33, day) * (1 - smooth(0.41, 0.475, day));
 /** How thick the air is. */
-export const hazeAt = (day: number): number => lerp(0.0042, 0.0033, smooth(0, 0.14, day)) + rainAt(day) * 0.0019 + smooth(0.88, 1, day) * 0.0015;
+export const hazeAt = (day: number): number => lerp(0.0036, 0.003, smooth(0, 0.14, day)) + rainAt(day) * 0.0019 + smooth(0.88, 1, day) * 0.0015;
+
+/** How much mist lies on the water, 0 to 1: some in the first light haze, a little at dusk, more when it is late. */
+export const mistAt = (day: number): number => Math.max(0.5 * (1 - smooth(0, 0.16, day)), rainAt(day) * 0.5, 0.42 * smooth(0.44, 0.56, day), smooth(0.86, 1, day) * 0.8);
 
 const vertexShader = /* glsl */ `
 attribute float end;
